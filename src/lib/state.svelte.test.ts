@@ -2,7 +2,7 @@
 // Regression tests for the app state. Each test names the bug it guards against.
 import { flushSync } from 'svelte';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
-import type { ArticleDetail, ArticleRow, ListQuery, RefreshProgress, Sidebar } from './api';
+import type { ArticleDetail, ArticleRow, FerricoExportSummary, ListQuery, RefreshProgress, Sidebar } from './api';
 
 /** A promise we resolve by hand, to replay exact orderings of IPC responses. */
 function deferred<T>() {
@@ -58,12 +58,15 @@ const mockApi = {
   onRefreshProgress: vi.fn(async (_cb: (p: RefreshProgress) => void) => () => {}),
   openExternal: vi.fn(async () => {}),
   saveToFerrico: vi.fn(async () => ({ id: 'abc', createdAt: 1_700_000_000 })),
+  starredFerricoStatus: vi.fn(async () => ({ total: 0, notSaved: 0 })),
+  exportStarredToFerrico: vi.fn(async () => ({ total: 0, saved: 0, skipped: 0, failed: 0 })),
   appVersion: vi.fn(async () => '0.1.0'),
   checkForUpdates: vi.fn(),
   startup: vi.fn(async () => ({ kind: 'welcome', defaultPath: '' })),
   recentLibraries: vi.fn(async () => [] as string[]),
   onMediaCached: vi.fn(async () => () => {}),
   onArticlesPruned: vi.fn(async () => () => {}),
+  onFerricoExportProgress: vi.fn(async () => () => {}),
 };
 
 vi.mock('./api', async (importOriginal) => ({
@@ -584,5 +587,89 @@ describe('Save to Ferrico', () => {
     app.article = detail(null);
     await app.saveToFerrico();
     expect(mockApi.saveToFerrico).not.toHaveBeenCalled();
+  });
+});
+
+describe('Starred → Ferrico bulk export', () => {
+  it('checks the Ferrico status only while the Starred View is open', async () => {
+    const app = new AppState();
+    app.selection = { kind: 'allUnread' };
+    await app.refreshFerricoStatus();
+    expect(mockApi.starredFerricoStatus).not.toHaveBeenCalled();
+
+    app.selection = { kind: 'starred' };
+    mockApi.starredFerricoStatus.mockResolvedValue({ total: 5, notSaved: 2 });
+    await app.refreshFerricoStatus();
+    expect(app.ferricoStatus).toEqual({ total: 5, notSaved: 2 });
+    expect(app.ferricoStatusError).toBeNull();
+    expect(app.ferricoStatusChecking).toBe(false);
+  });
+
+  it('opens the Starred View with a status check', async () => {
+    const app = new AppState();
+    mockApi.starredFerricoStatus.mockResolvedValue({ total: 3, notSaved: 1 });
+    const switched = app.select({ kind: 'starred' });
+    counts[0]!.resolve(0);
+    await vi.waitFor(() => expect(lists).toHaveLength(1));
+    lists[0]!.d.resolve([]);
+    await switched;
+    await vi.waitFor(() => expect(app.ferricoStatus).toEqual({ total: 3, notSaved: 1 }));
+  });
+
+  it('records a failed status check as banner error text', async () => {
+    const app = new AppState();
+    app.selection = { kind: 'starred' };
+    mockApi.starredFerricoStatus.mockRejectedValueOnce({
+      kind: 'ferricoNotRunning',
+      message: "Ferrico isn't running — start the Ferrico app and try again",
+    });
+    await app.refreshFerricoStatus();
+    expect(app.ferricoStatus).toBeNull();
+    expect(app.ferricoStatusError).toBe("Ferrico isn't running — start the Ferrico app and try again");
+  });
+
+  it('exports all starred, reports the summary and re-checks the status', async () => {
+    const app = new AppState();
+    app.selection = { kind: 'starred' };
+    app.ferricoStatus = { total: 4, notSaved: 3 };
+    mockApi.exportStarredToFerrico.mockResolvedValue({ total: 4, saved: 3, skipped: 1, failed: 0 });
+    await app.exportStarredToFerrico();
+    expect(mockApi.exportStarredToFerrico).toHaveBeenCalledTimes(1);
+    expect(app.toasts.at(-1)?.message).toBe('Saved 3 to Ferrico, 1 already there');
+    expect(app.ferricoExport).toBeNull();
+    // The banner indicator is refreshed after the export.
+    expect(mockApi.starredFerricoStatus).toHaveBeenCalled();
+  });
+
+  it('names failed saves in the toast', async () => {
+    const app = new AppState();
+    app.selection = { kind: 'starred' };
+    mockApi.exportStarredToFerrico.mockResolvedValue({ total: 4, saved: 2, skipped: 1, failed: 1 });
+    await app.exportStarredToFerrico();
+    expect(app.toasts.at(-1)?.message).toBe('Saved 2 to Ferrico, 1 already there, 1 failed');
+  });
+
+  it('toasts the shell error when the export fails outright', async () => {
+    const app = new AppState();
+    app.selection = { kind: 'starred' };
+    mockApi.exportStarredToFerrico.mockRejectedValueOnce({
+      kind: 'ferricoNotRunning',
+      message: "Ferrico isn't running — start the Ferrico app and try again",
+    });
+    await app.exportStarredToFerrico();
+    expect(app.toasts.at(-1)?.message).toBe("Ferrico isn't running — start the Ferrico app and try again");
+    expect(app.ferricoExport).toBeNull();
+  });
+
+  it('ignores a second click while an export is running', async () => {
+    const app = new AppState();
+    app.selection = { kind: 'starred' };
+    const gate = deferred<FerricoExportSummary>();
+    mockApi.exportStarredToFerrico.mockReturnValueOnce(gate.promise);
+    const first = app.exportStarredToFerrico();
+    await app.exportStarredToFerrico();
+    expect(mockApi.exportStarredToFerrico).toHaveBeenCalledTimes(1);
+    gate.resolve({ total: 1, saved: 1, skipped: 0, failed: 0 });
+    await first;
   });
 });

@@ -624,6 +624,18 @@ async fn check_for_updates(app: AppHandle) -> CommandResult<UpdateStatus> {
     Ok(fetcher.check_for_updates(&current).await?)
 }
 
+/// Maps a Ferrico failure to the IPC error kind the UI branches on (single save and bulk export).
+fn ferrico_command_error(e: feedrico_core::ferrico::SaveError) -> CommandError {
+    use feedrico_core::ferrico::SaveError::*;
+    match e {
+        InvalidUrl => CommandError::new("invalidUrl", e.to_string()),
+        NotInstalled => CommandError::new("ferricoNotInstalled", e.to_string()),
+        NotRunning => CommandError::new("ferricoNotRunning", e.to_string()),
+        Unauthorized => CommandError::new("ferricoUnauthorized", e.to_string()),
+        Rejected(m) => CommandError::new("ferricoRejected", m),
+    }
+}
+
 /// Saves the open Article to Ferrico, the local bookmark manager, through its loopback-only
 /// extension API (`POST 127.0.0.1:59432/bookmarks`, Bearer token from Ferrico's settings).
 /// Runs only on an explicit click (spec: network policy — nothing leaves the machine otherwise).
@@ -632,17 +644,92 @@ async fn save_to_ferrico(
     input: feedrico_core::ferrico::SaveBookmarkInput,
     app: AppHandle,
 ) -> CommandResult<feedrico_core::ferrico::SavedBookmark> {
-    use feedrico_core::ferrico::SaveError::*;
     let fetcher = app.state::<AppState>().fetcher.clone();
     feedrico_core::ferrico::save(fetcher.client(), &input)
         .await
-        .map_err(|e| match e {
-            InvalidUrl => CommandError::new("invalidUrl", e.to_string()),
-            NotInstalled => CommandError::new("ferricoNotInstalled", e.to_string()),
-            NotRunning => CommandError::new("ferricoNotRunning", e.to_string()),
-            Unauthorized => CommandError::new("ferricoUnauthorized", e.to_string()),
-            Rejected(m) => CommandError::new("ferricoRejected", m),
-        })
+        .map_err(ferrico_command_error)
+}
+
+#[derive(Clone, Serialize)]
+#[serde(rename_all = "camelCase")]
+struct FerricoStarredStatus {
+    /// Starred Articles with a web link — the ones Ferrico can hold.
+    total: i64,
+    /// Of those, how many Ferrico does not hold yet (loopback lookup per URL).
+    not_saved: i64,
+}
+
+/// How many starred Articles are not yet bookmarked in Ferrico. The Starred View's banner shows
+/// this next to the "export all" CTA. Explicit call from the UI only (loopback, network policy).
+#[tauri::command]
+async fn starred_ferrico_status(state: State<'_, AppState>) -> CommandResult<FerricoStarredStatus> {
+    let items = with_library(&state, |l| l.starred_ferrico_items())?;
+    let fetcher = state.fetcher.clone();
+    let token = feedrico_core::ferrico::load_api_token().map_err(ferrico_command_error)?;
+    let urls: Vec<String> = items.iter().map(|i| i.url.clone()).collect();
+    let not_saved = feedrico_core::ferrico::count_not_saved(
+        fetcher.client(),
+        feedrico_core::ferrico::API_BASE,
+        &token,
+        &urls,
+    )
+    .await
+    .map_err(ferrico_command_error)?;
+    Ok(FerricoStarredStatus {
+        total: urls.len() as i64,
+        not_saved: not_saved as i64,
+    })
+}
+
+#[derive(Clone, Serialize)]
+#[serde(rename_all = "camelCase")]
+struct FerricoExportProgress {
+    done: usize,
+    total: usize,
+    finished: bool,
+}
+
+/// Saves every starred Article that Ferrico does not hold yet, streaming `ferrico-export-progress`
+/// while it runs. The Library lock is only held to read the items, never during the loopback
+/// requests. Items already bookmarked are skipped — Ferrico's POST never dedupes. Explicit click
+/// only (spec: network policy).
+#[tauri::command]
+async fn export_starred_to_ferrico(
+    app: AppHandle,
+    state: State<'_, AppState>,
+) -> CommandResult<feedrico_core::ferrico::ExportSummary> {
+    let items = with_library(&state, |l| l.starred_ferrico_items())?;
+    let fetcher = state.fetcher.clone();
+    let token = feedrico_core::ferrico::load_api_token().map_err(ferrico_command_error)?;
+    let total = items.len();
+    let progress_app = app.clone();
+    let summary = feedrico_core::ferrico::export_bookmarks(
+        fetcher.client(),
+        feedrico_core::ferrico::API_BASE,
+        &token,
+        items,
+        |done, total| {
+            let _ = progress_app.emit(
+                "ferrico-export-progress",
+                FerricoExportProgress {
+                    done,
+                    total,
+                    finished: false,
+                },
+            );
+        },
+    )
+    .await
+    .map_err(ferrico_command_error)?;
+    let _ = app.emit(
+        "ferrico-export-progress",
+        FerricoExportProgress {
+            done: total,
+            total,
+            finished: true,
+        },
+    );
+    Ok(summary)
 }
 
 /// Only web links open in the system browser; nothing else is allowed through.
@@ -1565,6 +1652,8 @@ pub fn run() {
             check_for_updates,
             open_external,
             save_to_ferrico,
+            starred_ferrico_status,
+            export_starred_to_ferrico,
             refresh,
             perf_interactive,
             perf_finish,
@@ -1663,6 +1752,24 @@ mod tests {
             .message,
             "this Library is open on friend-laptop since 1762547640"
         );
+    }
+
+    /// Ferrico save/export failures cross the IPC boundary as the stable kinds the UI branches on.
+    #[test]
+    fn ferrico_errors_map_to_stable_kinds() {
+        use feedrico_core::ferrico::SaveError::*;
+        let cases: Vec<(feedrico_core::ferrico::SaveError, &str)> = vec![
+            (InvalidUrl, "invalidUrl"),
+            (NotInstalled, "ferricoNotInstalled"),
+            (NotRunning, "ferricoNotRunning"),
+            (Unauthorized, "ferricoUnauthorized"),
+            (Rejected("boom".into()), "ferricoRejected"),
+        ];
+        for (error, kind) in cases {
+            let command_error = ferrico_command_error(error);
+            assert_eq!(command_error.kind, kind);
+            assert!(!command_error.message.is_empty());
+        }
     }
 
     #[test]

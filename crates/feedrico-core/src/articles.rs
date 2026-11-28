@@ -526,6 +526,46 @@ impl Library {
         Ok(detail)
     }
 
+    /// Starred Articles with a web link, shaped for Ferrico's `POST /bookmarks`, in one query —
+    /// a bulk export never pages through the list. The excerpt becomes the bookmark's
+    /// description (empty excerpt → none), the Feed's site URL becomes `feed_url`.
+    pub fn starred_ferrico_items(&self) -> Result<Vec<crate::ferrico::SaveBookmarkInput>> {
+        let mut stmt = self.conn().prepare(
+            "SELECT a.url, a.title, a.excerpt, f.site_url
+             FROM article a JOIN feed f ON f.id = a.feed_id
+             WHERE a.is_starred = 1 AND a.url IS NOT NULL
+             ORDER BY a.article_date DESC, a.id DESC",
+        )?;
+        let items = stmt
+            .query_map([], |r| {
+                Ok((
+                    r.get::<_, String>(0)?,
+                    r.get::<_, String>(1)?,
+                    r.get::<_, String>(2)?,
+                    r.get::<_, Option<String>>(3)?,
+                ))
+            })?
+            .filter_map(|row| {
+                let (url, title, excerpt, feed_url) = row.ok()?;
+                // Only web links can be bookmarked (the same rule as the single save).
+                if !(url.starts_with("https://") || url.starts_with("http://")) {
+                    return None;
+                }
+                Some(crate::ferrico::SaveBookmarkInput {
+                    url,
+                    title,
+                    description: if excerpt.is_empty() {
+                        None
+                    } else {
+                        Some(excerpt)
+                    },
+                    feed_url,
+                })
+            })
+            .collect();
+        Ok(items)
+    }
+
     pub fn set_read(&self, id: i64, read: bool) -> Result<()> {
         self.conn().execute(
             "UPDATE article SET is_read = ?2 WHERE id = ?1",
@@ -764,6 +804,43 @@ mod tests {
         let sidebar = library.sidebar(0).unwrap();
         assert_eq!((sidebar.all_unread, sidebar.starred), (1, 1));
         assert_eq!(sidebar.folders[0].unread, 1);
+        library.close().unwrap();
+    }
+
+    #[test]
+    fn starred_ferrico_items_returns_only_starred_articles_with_a_web_link() {
+        let (_root, library) = library_with_feed();
+        library
+            .apply_fetch(
+                1,
+                fetched(vec![
+                    entry("a", "Alpha", Some(1_700_000_000)),
+                    entry("b", "Beta", Some(1_700_000_100)),
+                ]),
+            )
+            .unwrap();
+        let mut no_url = entry("c", "Gamma", Some(1_700_000_200));
+        no_url.url = None;
+        library.apply_fetch(1, fetched(vec![no_url])).unwrap();
+
+        let feed = ListQuery {
+            view: View::Feed { id: 1 },
+            sort: Sort::NewestFirst,
+            search: None,
+            with_lead_image: false,
+        };
+        let rows = library.list_articles(&feed, 0, 10).unwrap();
+        let id_of = |title: &str| rows.iter().find(|r| r.title == title).unwrap().id;
+        library.set_starred(id_of("Alpha"), true).unwrap();
+        library.set_starred(id_of("Gamma"), true).unwrap(); // no web link: not exportable
+        // Beta is not starred: not exportable either.
+
+        let items = library.starred_ferrico_items().unwrap();
+        assert_eq!(items.len(), 1);
+        assert_eq!(items[0].url, "https://x.example/a");
+        assert_eq!(items[0].title, "Alpha");
+        assert_eq!(items[0].description.as_deref(), Some("Alpha body"));
+        assert_eq!(items[0].feed_url, None);
         library.close().unwrap();
     }
 

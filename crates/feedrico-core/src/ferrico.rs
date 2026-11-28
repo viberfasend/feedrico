@@ -73,6 +73,31 @@ pub fn load_api_token() -> Result<String, SaveError> {
     read_token(&dir.join("settings.json"))
 }
 
+/// Maps a transport error: a refused loopback connection means Ferrico isn't running.
+fn transport_error(e: reqwest::Error) -> SaveError {
+    if e.is_connect() {
+        SaveError::NotRunning
+    } else {
+        SaveError::Rejected(e.to_string())
+    }
+}
+
+/// Maps a response to an error: 401 is the token, any other non-success carries the body.
+async fn ensure_success(response: reqwest::Response) -> Result<reqwest::Response, SaveError> {
+    let status = response.status();
+    if status == reqwest::StatusCode::UNAUTHORIZED {
+        return Err(SaveError::Unauthorized);
+    }
+    if !status.is_success() {
+        let text = response.text().await.unwrap_or_default();
+        return Err(SaveError::Rejected(format!(
+            "HTTP {status}: {}",
+            text.trim()
+        )));
+    }
+    Ok(response)
+}
+
 /// POSTs one bookmark to Ferrico's loopback API. `base` is a parameter so tests can point at a
 /// mock server; the app always goes through [`API_BASE`].
 pub async fn save_bookmark(
@@ -97,29 +122,156 @@ pub async fn save_bookmark(
         .body(body.to_string())
         .send()
         .await
-        .map_err(|e| {
-            if e.is_connect() {
-                SaveError::NotRunning
-            } else {
-                SaveError::Rejected(e.to_string())
-            }
-        })?;
-    let status = response.status();
-    if status == reqwest::StatusCode::UNAUTHORIZED {
-        return Err(SaveError::Unauthorized);
-    }
-    if !status.is_success() {
-        let text = response.text().await.unwrap_or_default();
-        return Err(SaveError::Rejected(format!(
-            "HTTP {status}: {}",
-            text.trim()
-        )));
-    }
+        .map_err(transport_error)?;
+    let response = ensure_success(response).await?;
     let text = response
         .text()
         .await
         .map_err(|e| SaveError::Rejected(e.to_string()))?;
     serde_json::from_str(&text).map_err(|e| SaveError::Rejected(e.to_string()))
+}
+
+/// `GET /bookmarks/lookup?url=…`: true when Ferrico already holds this page (a non-empty
+/// `exact` list — a normalized-URL match). `POST /bookmarks` never dedupes, so this lookup is
+/// what keeps a bulk export from creating duplicates.
+pub async fn lookup_saved(
+    client: &reqwest::Client,
+    base: &str,
+    token: &str,
+    url: &str,
+) -> Result<bool, SaveError> {
+    // reqwest here has no `json` feature: encode the query and parse the body by hand.
+    let query = url::form_urlencoded::Serializer::new(String::new())
+        .append_pair("url", url)
+        .finish();
+    let response = client
+        .get(format!("{base}/bookmarks/lookup?{query}"))
+        .bearer_auth(token)
+        .send()
+        .await
+        .map_err(transport_error)?;
+    let response = ensure_success(response).await?;
+    let text = response
+        .text()
+        .await
+        .map_err(|e| SaveError::Rejected(e.to_string()))?;
+    let body: serde_json::Value =
+        serde_json::from_str(&text).map_err(|e| SaveError::Rejected(e.to_string()))?;
+    Ok(body
+        .get("exact")
+        .and_then(|e| e.as_array())
+        .is_some_and(|a| !a.is_empty()))
+}
+
+/// Loopback requests run this many at a time; the bridge is on the same machine, so this is
+/// cheap and keeps a few hundred lookups from opening a few hundred connections.
+const FERRICO_CONCURRENCY: usize = 8;
+
+/// How many of `urls` Ferrico does not hold yet. Bounded concurrency; the first fatal error
+/// (not installed, not running, token rejected) stops the check and is returned.
+pub async fn count_not_saved(
+    client: &reqwest::Client,
+    base: &str,
+    token: &str,
+    urls: &[String],
+) -> Result<usize, SaveError> {
+    use futures::StreamExt;
+    let mut checks = futures::stream::iter(
+        urls.iter()
+            .cloned()
+            .map(|url| async move { lookup_saved(client, base, token, &url).await }),
+    )
+    .buffer_unordered(FERRICO_CONCURRENCY);
+    let mut missing = 0;
+    while let Some(result) = checks.next().await {
+        if !result? {
+            missing += 1;
+        }
+    }
+    Ok(missing)
+}
+
+/// How a bulk export to Ferrico ended.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct ExportSummary {
+    /// Items considered (starred Articles with a web link).
+    pub total: usize,
+    /// Newly saved to Ferrico.
+    pub saved: usize,
+    /// Already in Ferrico per the lookup — skipped, because POST never dedupes.
+    pub skipped: usize,
+    /// The POST was rejected for these; the rest still went through.
+    pub failed: usize,
+}
+
+/// Saves every item that is not in Ferrico yet, with bounded concurrency, calling
+/// `on_progress(done, total)` as each item's fate is decided (monotonic, ends at `total`).
+/// A fatal error (Ferrico not installed/running, token rejected) stops the export and is
+/// returned; a per-item rejection only counts as `failed`.
+pub async fn export_bookmarks(
+    client: &reqwest::Client,
+    base: &str,
+    token: &str,
+    items: Vec<SaveBookmarkInput>,
+    on_progress: impl Fn(usize, usize),
+) -> Result<ExportSummary, SaveError> {
+    use futures::StreamExt;
+    use std::sync::atomic::{AtomicUsize, Ordering};
+
+    let total = items.len();
+    let done = AtomicUsize::new(0);
+    fn note(done: &AtomicUsize, total: usize, on_progress: &impl Fn(usize, usize)) {
+        on_progress(done.fetch_add(1, Ordering::SeqCst) + 1, total);
+    }
+
+    // Phase 1: skip what Ferrico already holds — POST /bookmarks would duplicate it.
+    let mut missing: Vec<SaveBookmarkInput> = Vec::new();
+    let mut skipped = 0usize;
+    let mut lookups = futures::stream::iter(items.into_iter().map(|item| async move {
+        let already = lookup_saved(client, base, token, &item.url).await?;
+        Ok::<_, SaveError>((item, already))
+    }))
+    .buffer_unordered(FERRICO_CONCURRENCY);
+    while let Some(result) = lookups.next().await {
+        let (item, already) = result?;
+        if already {
+            skipped += 1;
+            note(&done, total, &on_progress);
+        } else {
+            missing.push(item);
+        }
+    }
+
+    // Phase 2: save the missing ones.
+    let mut saved = 0usize;
+    let mut failed = 0usize;
+    let mut saves = futures::stream::iter(missing.into_iter().map(|item| async move {
+        match save_bookmark(client, base, token, &item).await {
+            Ok(_) => Ok::<_, SaveError>(true),
+            // Fatal mid-export (Ferrico stopped, token revoked): abort the rest.
+            Err(
+                e @ (SaveError::NotInstalled | SaveError::NotRunning | SaveError::Unauthorized),
+            ) => Err(e),
+            // Per-item rejection: count it and keep going.
+            Err(_) => Ok(false),
+        }
+    }))
+    .buffer_unordered(FERRICO_CONCURRENCY);
+    while let Some(result) = saves.next().await {
+        match result? {
+            true => saved += 1,
+            false => failed += 1,
+        }
+        note(&done, total, &on_progress);
+    }
+
+    Ok(ExportSummary {
+        total,
+        saved,
+        skipped,
+        failed,
+    })
 }
 
 /// The app entry point: load the token from Ferrico's settings, then POST to the loopback API.
@@ -296,5 +448,254 @@ mod tests {
             read_token(&settings).unwrap_err(),
             SaveError::NotInstalled
         ));
+    }
+
+    /// A 200 JSON response with `connection: close`, so each request is a fresh connection.
+    fn json_ok(body: &str) -> String {
+        format!(
+            "HTTP/1.1 200 OK\r\ncontent-type: application/json\r\ncontent-length: {}\r\nconnection: close\r\n\r\n{}",
+            body.len(),
+            body
+        )
+    }
+
+    /// Ferrico's lookup answer: `exact` non-empty means the page is already bookmarked.
+    fn lookup_response(exact: bool) -> String {
+        if exact {
+            json_ok(
+                r#"{"domain":"example.com","exact":[{"id":"b1","url":"https://example.com/saved"}],"same_domain":[]}"#,
+            )
+        } else {
+            json_ok(r#"{"domain":"example.com","exact":[],"same_domain":[]}"#)
+        }
+    }
+
+    /// Answers exactly `n` requests with `handler` (raw request → raw response); resolves to
+    /// the collected requests. Responses close the connection, so one request = one accept.
+    async fn mock_server_n<F>(
+        n: usize,
+        handler: F,
+    ) -> (String, tokio::task::JoinHandle<Vec<String>>)
+    where
+        F: Fn(&str) -> String + Send + 'static,
+    {
+        let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let addr = listener.local_addr().unwrap();
+        let handle = tokio::spawn(async move {
+            let mut requests = Vec::new();
+            for _ in 0..n {
+                let (mut socket, _) = listener.accept().await.unwrap();
+                let mut buf = Vec::new();
+                let mut chunk = [0u8; 4096];
+                loop {
+                    let r = socket.read(&mut chunk).await.unwrap();
+                    if r == 0 {
+                        break;
+                    }
+                    buf.extend_from_slice(&chunk[..r]);
+                    if request_complete(&buf) {
+                        break;
+                    }
+                }
+                let request = String::from_utf8_lossy(&buf).into_owned();
+                let response = handler(&request);
+                socket.write_all(response.as_bytes()).await.unwrap();
+                socket.shutdown().await.ok();
+                requests.push(request);
+            }
+            requests
+        });
+        (format!("http://{addr}"), handle)
+    }
+
+    /// Awaits the mock with a timeout, so a missing request fails the test instead of hanging.
+    async fn collect(server: tokio::task::JoinHandle<Vec<String>>) -> Vec<String> {
+        tokio::time::timeout(std::time::Duration::from_secs(10), server)
+            .await
+            .expect("mock server answered all requests")
+            .unwrap()
+    }
+
+    fn item(url: &str) -> SaveBookmarkInput {
+        SaveBookmarkInput {
+            url: format!("https://example.com/{url}"),
+            title: format!("Post {url}"),
+            description: None,
+            feed_url: None,
+        }
+    }
+
+    #[tokio::test]
+    async fn lookup_saved_reads_the_exact_match_list() {
+        let (base, server) = mock_server_n(2, |req| {
+            let line = req.lines().next().unwrap_or("");
+            assert!(
+                line.starts_with("GET /bookmarks/lookup?url="),
+                "got: {line}"
+            );
+            let head = req.split("\r\n\r\n").next().unwrap().to_lowercase();
+            assert!(head.contains("authorization: bearer"), "no auth header");
+            // `url` is percent-encoded in the query string.
+            if line.contains("url=https%3A%2F%2Fexample.com%2Fsaved") {
+                lookup_response(true)
+            } else {
+                lookup_response(false)
+            }
+        })
+        .await;
+        let client = reqwest::Client::new();
+        assert!(
+            lookup_saved(&client, &base, "tok", "https://example.com/saved")
+                .await
+                .unwrap()
+        );
+        assert!(
+            !lookup_saved(&client, &base, "tok", "https://example.com/new")
+                .await
+                .unwrap()
+        );
+        let requests = collect(server).await;
+        assert_eq!(requests.len(), 2);
+    }
+
+    #[tokio::test]
+    async fn lookup_saved_maps_401_to_unauthorized() {
+        let (base, server) = mock_server_n(1, |_| {
+            "HTTP/1.1 401 Unauthorized\r\ncontent-length: 0\r\nconnection: close\r\n\r\n"
+                .to_string()
+        })
+        .await;
+        let err = lookup_saved(
+            &reqwest::Client::new(),
+            &base,
+            "wrong",
+            "https://example.com/x",
+        )
+        .await
+        .unwrap_err();
+        assert!(matches!(err, SaveError::Unauthorized));
+        server.await.unwrap();
+    }
+
+    #[tokio::test]
+    async fn count_not_saved_counts_only_the_missing_urls() {
+        let urls = vec![
+            "https://example.com/saved".to_string(),
+            "https://example.com/a".to_string(),
+            "https://example.com/b".to_string(),
+        ];
+        let (base, server) = mock_server_n(3, |req| {
+            let line = req.lines().next().unwrap_or("");
+            if line.contains("url=https%3A%2F%2Fexample.com%2Fsaved") {
+                lookup_response(true)
+            } else {
+                lookup_response(false)
+            }
+        })
+        .await;
+        let missing = count_not_saved(&reqwest::Client::new(), &base, "tok", &urls)
+            .await
+            .unwrap();
+        assert_eq!(missing, 2);
+        collect(server).await;
+    }
+
+    #[tokio::test]
+    async fn count_not_saved_propagates_a_fatal_lookup_error() {
+        let urls = vec!["https://example.com/a".to_string()];
+        let (base, server) = mock_server_n(1, |_| {
+            "HTTP/1.1 401 Unauthorized\r\ncontent-length: 0\r\nconnection: close\r\n\r\n"
+                .to_string()
+        })
+        .await;
+        let err = count_not_saved(&reqwest::Client::new(), &base, "wrong", &urls)
+            .await
+            .unwrap_err();
+        assert!(matches!(err, SaveError::Unauthorized));
+        server.await.unwrap();
+    }
+
+    #[tokio::test]
+    async fn export_bookmarks_skips_saved_items_and_counts_failures() {
+        // 3 lookups + 2 POSTs: the "saved" item is never posted again.
+        let (base, server) = mock_server_n(5, |req| {
+            let line = req.lines().next().unwrap_or("");
+            if line.starts_with("GET /bookmarks/lookup") {
+                if line.contains("url=https%3A%2F%2Fexample.com%2Fsaved") {
+                    lookup_response(true)
+                } else {
+                    lookup_response(false)
+                }
+            } else if line.starts_with("POST /bookmarks") {
+                if req.contains("example.com/bad") {
+                    "HTTP/1.1 500 Internal Server Error\r\ncontent-length: 4\r\nconnection: close\r\n\r\nboom"
+                        .to_string()
+                } else {
+                    ok_response().to_string()
+                }
+            } else {
+                panic!("unexpected request: {line}");
+            }
+        })
+        .await;
+        let items = vec![item("saved"), item("good"), item("bad")];
+        let progress = std::sync::Arc::new(std::sync::Mutex::new(Vec::new()));
+        let progress_cb = progress.clone();
+        let summary = export_bookmarks(
+            &reqwest::Client::new(),
+            &base,
+            "tok",
+            items,
+            move |done, total| {
+                progress_cb.lock().unwrap().push((done, total));
+            },
+        )
+        .await
+        .unwrap();
+        assert_eq!(
+            summary,
+            ExportSummary {
+                total: 3,
+                saved: 1,
+                skipped: 1,
+                failed: 1,
+            }
+        );
+        // Progress is monotonic and ends at total.
+        let mut seen = progress.lock().unwrap().clone();
+        seen.sort_unstable();
+        assert_eq!(seen, vec![(1, 3), (2, 3), (3, 3)]);
+
+        let requests = collect(server).await;
+        let posts: Vec<&String> = requests
+            .iter()
+            .filter(|r| r.starts_with("POST /bookmarks"))
+            .collect();
+        assert_eq!(posts.len(), 2, "only the missing items are posted");
+        assert!(posts.iter().any(|r| r.contains("example.com/good")));
+        assert!(posts.iter().any(|r| r.contains("example.com/bad")));
+    }
+
+    #[tokio::test]
+    async fn export_bookmarks_aborts_when_the_token_is_rejected() {
+        // Every lookup 401s; no POST must happen.
+        let (base, server) = mock_server_n(1, |_| {
+            "HTTP/1.1 401 Unauthorized\r\ncontent-length: 0\r\nconnection: close\r\n\r\n"
+                .to_string()
+        })
+        .await;
+        let err = export_bookmarks(
+            &reqwest::Client::new(),
+            &base,
+            "wrong",
+            vec![item("a")],
+            |_, _| {},
+        )
+        .await
+        .unwrap_err();
+        assert!(matches!(err, SaveError::Unauthorized));
+        let requests = collect(server).await;
+        assert_eq!(requests.len(), 1);
+        assert!(requests[0].starts_with("GET /bookmarks/lookup"));
     }
 }

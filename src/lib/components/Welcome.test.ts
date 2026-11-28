@@ -18,6 +18,7 @@ const mockApi = {
   onRefreshProgress: vi.fn(async () => () => {}),
   onMediaCached: vi.fn(async () => () => {}),
   onArticlesPruned: vi.fn(async () => () => {}),
+  onFerricoExportProgress: vi.fn(async () => () => {}),
   count: vi.fn(async (_q: ListQuery) => 0),
   list: vi.fn(async (_q: ListQuery, _o: number, _l: number) => []),
   refresh: vi.fn(async () => false),

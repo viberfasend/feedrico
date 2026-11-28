@@ -32,6 +32,7 @@ const mockApi = {
   onRefreshProgress: vi.fn(async () => () => {}),
   onMediaCached: vi.fn(async () => () => {}),
   onArticlesPruned: vi.fn(async () => () => {}),
+  onFerricoExportProgress: vi.fn(async () => () => {}),
   count: vi.fn(async (_q: ListQuery) => 0),
   list: vi.fn(async (_q: ListQuery, offset: number, limit: number): Promise<ArticleRow[]> =>
     Array.from({ length: Math.max(0, Math.min(limit, 2 - offset)) }, (_, i) => ({
@@ -60,6 +61,8 @@ const mockApi = {
   deleteFolder: vi.fn(async () => {}),
   openExternal: vi.fn(async () => {}),
   checkForUpdates: vi.fn(),
+  starredFerricoStatus: vi.fn(async () => ({ total: 0, notSaved: 0 })),
+  exportStarredToFerrico: vi.fn(async () => ({ total: 0, saved: 0, skipped: 0, failed: 0 })),
   settings: vi.fn(async () => defaultSettings()),
   setSettings: vi.fn(async () => {}),
   hasSetting: vi.fn(async () => false),
@@ -133,6 +136,10 @@ beforeEach(() => {
   app.addFeedOpen = false;
   app.toasts = [];
   app.listEpoch = 0;
+  app.ferricoStatus = null;
+  app.ferricoStatusError = null;
+  app.ferricoStatusChecking = false;
+  app.ferricoExport = null;
 });
 
 afterEach(() => {
@@ -171,6 +178,79 @@ describe('ArticleList header', () => {
     app.settings = { ...defaultSettings(), appearance: { theme: 'system', density: 'comfortable', unreadCounts: 'hide' } };
     await renderList();
     expect(header().querySelector('.total')).toBeNull();
+  });
+});
+
+describe('Starred View: export-all banner', () => {
+  const banner = () => document.querySelector('#pane-list .ferrico') as HTMLElement | null;
+  const cta = () =>
+    [...document.querySelectorAll<HTMLButtonElement>('#pane-list .ferrico button')].find((b) =>
+      b.textContent?.includes('Export all starred to Ferrico'),
+    );
+
+  it('is hidden outside the Starred View, while searching, and when nothing is starred', async () => {
+    app.total = 5;
+    await renderList();
+    expect(banner()).toBeNull();
+
+    app.selection = { kind: 'starred' };
+    app.ferricoStatus = { total: 5, notSaved: 2 };
+    flushSync();
+    expect(banner()).not.toBeNull();
+
+    app.search = 'rust';
+    flushSync();
+    expect(banner()).toBeNull();
+
+    app.search = '';
+    app.total = 0;
+    flushSync();
+    expect(banner()).toBeNull();
+  });
+
+  it('shows how many starred are not yet in Ferrico, with a prominent export CTA', async () => {
+    app.selection = { kind: 'starred' };
+    app.total = 5;
+    app.ferricoStatus = { total: 5, notSaved: 2 };
+    await renderList();
+    const text = banner()!.querySelector('.ferrico-text')!.textContent!;
+    expect(text).toContain('2');
+    expect(text).toContain('of 5 starred not yet in Ferrico');
+    const button = cta();
+    expect(button).toBeDefined();
+    button!.click();
+    await settle();
+    expect(mockApi.exportStarredToFerrico).toHaveBeenCalledTimes(1);
+  });
+
+  it('shows an all-saved state without a CTA when Ferrico holds every starred Article', async () => {
+    app.selection = { kind: 'starred' };
+    app.total = 3;
+    app.ferricoStatus = { total: 3, notSaved: 0 };
+    await renderList();
+    expect(banner()!.textContent).toContain('All 3 starred are in Ferrico');
+    expect(cta()).toBeUndefined();
+  });
+
+  it('shows the status error (e.g. Ferrico not running) instead of the CTA', async () => {
+    app.selection = { kind: 'starred' };
+    app.total = 3;
+    app.ferricoStatusError = "Ferrico isn't running — start the Ferrico app and try again";
+    await renderList();
+    expect(banner()!.textContent).toContain("Ferrico isn't running");
+    expect(cta()).toBeUndefined();
+  });
+
+  it('shows progress while the export runs', async () => {
+    app.selection = { kind: 'starred' };
+    app.total = 5;
+    app.ferricoExport = { done: 2, total: 5, finished: false };
+    await renderList();
+    const bar = banner()!.querySelector('[role="progressbar"]') as HTMLElement;
+    expect(bar.getAttribute('aria-valuenow')).toBe('2');
+    expect(bar.getAttribute('aria-valuemax')).toBe('5');
+    expect(banner()!.textContent).toContain('Saving to Ferrico… 2 / 5');
+    expect(cta()).toBeUndefined();
   });
 });
 

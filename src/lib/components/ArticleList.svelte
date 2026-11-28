@@ -97,6 +97,15 @@
   });
   const showAssistantPanel = $derived(assist.viewRun !== null);
 
+  /**
+   * The Starred View's Ferrico banner: a prominent export-all CTA plus the count of starred
+   * Articles not yet in Ferrico. Hidden while searching (the list is then a filtered subset)
+   * and when nothing is starred.
+   */
+  const showFerricoBanner = $derived(
+    app.selection.kind === 'starred' && !app.search.trim() && app.total > 0,
+  );
+
   // The search trigger and the View menu's Assistant actions need the machine-local setup, even
   // with no Article open (the reader's panel loads it only then); reading it is cheap and local.
   onMount(() => void assist.loadSetup());
@@ -122,7 +131,14 @@
 
 </script>
 
-<section class="list" class:has-panel={showAssistantPanel} id="pane-list" aria-label="Articles" tabindex="-1">
+<section
+  class="list"
+  class:has-panel={showAssistantPanel}
+  class:has-ferrico={showFerricoBanner}
+  id="pane-list"
+  aria-label="Articles"
+  tabindex="-1"
+>
   <header class="header">
     <div class="heading">
       <h1 title={title}>{title}</h1>
@@ -205,6 +221,53 @@
     {/if}
   </header>
 
+  {#if showFerricoBanner}
+    <div class="ferrico" role="region" aria-label="Export starred Articles to Ferrico">
+      {#if app.ferricoExport}
+        <div
+          class="ferrico-progress"
+          role="progressbar"
+          aria-valuemin={0}
+          aria-valuemax={app.ferricoExport.total}
+          aria-valuenow={app.ferricoExport.done}
+          aria-label="Exporting starred Articles to Ferrico"
+        >
+          <div
+            class="ferrico-bar"
+            style:width="{app.ferricoExport.total ? (app.ferricoExport.done / app.ferricoExport.total) * 100 : 100}%"
+          ></div>
+        </div>
+        <span class="ferrico-text" role="status">
+          Saving to Ferrico… {app.ferricoExport.done.toLocaleString()} / {app.ferricoExport.total.toLocaleString()}
+        </span>
+      {:else if app.ferricoStatusError}
+        <Icon name="warning" size={15} />
+        <span class="ferrico-text" role="status">{app.ferricoStatusError}</span>
+      {:else if app.ferricoStatus}
+        {#if app.ferricoStatus.notSaved > 0}
+          <span class="ferrico-text" role="status">
+            <strong>{app.ferricoStatus.notSaved.toLocaleString()}</strong>
+            of {app.ferricoStatus.total.toLocaleString()} starred not yet in Ferrico
+          </span>
+          <Button
+            variant="primary"
+            disabled={app.ferricoStatusChecking}
+            onclick={() => void app.exportStarredToFerrico()}
+          >
+            <Icon name="bookmark" size={15} /> Export all starred to Ferrico
+          </Button>
+        {:else}
+          <Icon name="check" size={15} />
+          <span class="ferrico-text" role="status">
+            All {app.ferricoStatus.total.toLocaleString()} starred are in Ferrico
+          </span>
+        {/if}
+      {:else}
+        <span class="ferrico-text" role="status">Checking Ferrico…</span>
+      {/if}
+    </div>
+  {/if}
+
   {#if showAssistantPanel}
     <AssistantViewPanel />
   {/if}
@@ -274,6 +337,45 @@
        inside it. A percentage max-height on the panel itself would resolve against its own
        content-sized row and leave a gap below it. */
     grid-template-rows: auto fit-content(45%) minmax(0, 1fr);
+  }
+  /* The Starred View's Ferrico banner sits between the header and the list as its own row. */
+  .list.has-ferrico {
+    grid-template-rows: auto auto minmax(0, 1fr);
+  }
+  .list.has-ferrico.has-panel {
+    grid-template-rows: auto auto fit-content(45%) minmax(0, 1fr);
+  }
+  .ferrico {
+    display: flex;
+    align-items: center;
+    gap: var(--space-inline-sm);
+    padding: var(--space-inset-sm) var(--space-inset-lg);
+    border-block-end: 1px solid var(--color-border-subtle);
+    background: var(--color-accent-subtle);
+    color: var(--color-text-default);
+    font-size: var(--font-size-small);
+  }
+  .ferrico-text {
+    min-width: 0;
+  }
+  /* The banner's one button is the export CTA (its class arrives via Button's class prop). */
+  .ferrico :global(.btn) {
+    flex: none;
+    margin-inline-start: auto;
+    height: var(--control-height);
+  }
+  .ferrico-progress {
+    flex: 1;
+    min-width: 0;
+    height: 4px;
+    border-radius: var(--radius-pill);
+    background: var(--color-surface-raised);
+    overflow: hidden;
+  }
+  .ferrico-bar {
+    height: 100%;
+    background: var(--color-accent-default);
+    transition: width var(--motion-duration-base) var(--motion-easing-standard);
   }
   .header {
     position: relative;
