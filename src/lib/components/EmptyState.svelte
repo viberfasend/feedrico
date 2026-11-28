@@ -20,6 +20,10 @@
     gap: var(--space-inline-sm);
     margin-block-start: var(--space-stack-sm);
   }
+  /* A first step is a real target: 40 px, in every Density. */
+  .actions :global(.btn) {
+    min-block-size: 40px;
+  }
   .empty {
     display: grid;
     justify-items: center;

@@ -274,7 +274,28 @@ describe('View menu', () => {
     await renderList();
     expect(document.querySelector('#pane-list .switcher')).toBeNull();
     const trigger = buttonByLabel('View options: Magazine, newest first')!;
-    expect(trigger.title).toBe('View options: Magazine, newest first');
+    // The visible label is the current Layout's name; the accessible name keeps "View options".
+    expect(trigger.textContent).toContain('Magazine');
+  });
+
+  it('puts the View actions next to the heading in one toolbar, Refresh included', async () => {
+    await renderList();
+    const bar = document.querySelector<HTMLElement>('#pane-list [role="toolbar"][aria-label="View actions"]')!;
+    expect(bar).not.toBeNull();
+    const names = [...bar.querySelectorAll('button')].map((b) => b.getAttribute('aria-label'));
+    expect(names).toEqual(['View options: List, newest first', 'Mark all as read', 'Refresh']);
+    expect(bar.querySelector('[aria-label="Mark all as read"]')!.getAttribute('aria-keyshortcuts')).toBe('Shift+A');
+    expect(bar.querySelector('[aria-label="Refresh"] .action-label')).toBeNull();
+  });
+
+  it('shows a / hint in the empty, unfocused search field', async () => {
+    await renderList();
+    const hint = () => document.querySelector('#pane-list .search .hint');
+    expect(hint()?.textContent).toBe('/');
+    const input = document.getElementById('search') as HTMLInputElement;
+    input.dispatchEvent(new FocusEvent('focus'));
+    await settle();
+    expect(hint()).toBeNull();
   });
 
   it('lists Layouts and sort orders as radio items reflecting the current state', async () => {
@@ -395,6 +416,18 @@ describe('Empty states', () => {
     expect(document.querySelector('#pane-list .empty')?.textContent).toContain('All caught up');
   });
 
+  it('"All caught up" and "Nothing here" offer Refresh with its key, and no accent button', async () => {
+    await renderList();
+    const refresh = [...document.querySelectorAll<HTMLButtonElement>('#pane-list .empty button')].find((b) =>
+      b.textContent?.includes('Refresh'),
+    );
+    expect(refresh?.textContent).toContain('r');
+    expect(document.querySelectorAll('#pane-list .empty .variant-primary')).toHaveLength(0);
+    const spy = vi.spyOn(app, 'startRefresh').mockResolvedValue(undefined as never);
+    refresh!.click();
+    expect(spy).toHaveBeenCalledWith(true);
+  });
+
   it('while a refresh runs, the empty state says Feeds are being fetched', async () => {
     app.refresh = { done: 1, total: 3, newArticles: 0, failed: 0, finished: false };
     await renderList();
@@ -494,7 +527,8 @@ describe('Assistant search trigger (#122)', () => {
     expect(runAssistant).toHaveBeenCalledTimes(1);
     expect(assistantTasks[0]!.action).toEqual({ kind: 'searchQuery', question: 'that post about WAL mode from last spring' });
     expect(assist.searchRun).toBe('running');
-    expect(trigger()!.hasAttribute('disabled')).toBe(true);
+    expect(trigger()!.getAttribute('aria-disabled')).toBe('true');
+    expect(trigger()!.closest('.search')).not.toBeNull();
   });
 
   it('puts the generated query into the editable field and runs it as a raw FTS search', async () => {

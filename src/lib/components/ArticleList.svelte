@@ -3,7 +3,10 @@
   import { LAYOUTS, type Layout } from '../api';
   import { assist } from '../assistant-state.svelte';
   import { app } from '../state.svelte';
+  import ActionBar from '../ui/ActionBar.svelte';
+  import ActionButton from '../ui/ActionButton.svelte';
   import Button from '../ui/Button.svelte';
+  import { formatShortcut } from '../shortcuts';
   import Menu, { type MenuItem } from '../ui/Menu.svelte';
   import AssistantViewPanel from './AssistantViewPanel.svelte';
   import EmptyState from './EmptyState.svelte';
@@ -26,6 +29,7 @@
     ...LAYOUTS.map((layout, i): MenuItem => ({
       label: layoutMeta[layout].label,
       checked: app.layout === layout,
+      icon: layoutMeta[layout].icon,
       headingBefore: i === 0 ? 'Layout (v cycles)' : undefined,
       onclick: () => void app.setLayout(layout),
     })),
@@ -131,6 +135,12 @@
 
 </script>
 
+{#snippet refreshButton()}
+  <Button onclick={() => app.startRefresh(true)}>
+    <Icon name="refresh" size={16} /> Refresh <kbd class="key">{formatShortcut('refresh')}</kbd>
+  </Button>
+{/snippet}
+
 <section
   class="list"
   class:has-panel={showAssistantPanel}
@@ -140,74 +150,101 @@
   tabindex="-1"
 >
   <header class="header">
-    <div class="heading">
-      <h1 title={title}>{title}</h1>
-      {#if !app.hideCounts}<span class="total">{app.total.toLocaleString()}</span>{/if}
-      {#if dateRange}
-        <button
-          class="dates"
-          title="Remove the date range"
-          aria-label={`Only Articles ${dateRange}. Remove the date range`}
-          onclick={() => void app.clearSearchDates()}
-        ><span class="scope-name" title={dateRange}>{dateRange.replace(/^from /, '')}</span><Icon name="close" size={12} /></button>
-      {/if}
-    </div>
-    <div class="controls">
-      <label class="search">
-        <Icon name="search" size={15} />
-        {#if showScope}
+    <div class="row">
+      <div class="row-inner">
+      <div class="heading">
+        <h1 title={title}>{title}</h1>
+        {#if !app.hideCounts}<span class="total">{app.total.toLocaleString()}</span>{/if}
+        {#if dateRange}
           <button
-            class="scope"
-            title="Search everywhere instead"
-            aria-label={`Searching in ${scopeName}. Search everywhere instead`}
-            onmousedown={(e) => e.preventDefault()}
-            onclick={() => void app.searchEverywhere()}
-          ><span class="scope-name" title="in {scopeName}">in {scopeName}</span><Icon name="close" size={12} /></button>
+            class="dates"
+            title="Remove the date range"
+            aria-label={`Only Articles ${dateRange}. Remove the date range`}
+            onclick={() => void app.clearSearchDates()}
+          ><span class="scope-name" title={dateRange}>{dateRange.replace(/^from /, '')}</span><Icon name="close" size={12} /></button>
         {/if}
-        <input
-          id="search"
-          type="search"
-          placeholder="Search"
-          value={app.search}
-          oninput={onSearch}
-          onfocus={() => (searchFocused = true)}
-          onblur={() => (searchFocused = false)}
-          onkeydown={(e) => {
-            if (e.key === 'Backspace' && e.currentTarget.value === '' && app.searchScope) {
-              void app.searchEverywhere();
-            }
-            if (e.key === 'Escape') {
-              app.setSearch('');
-              (e.currentTarget as HTMLInputElement).blur();
-            }
+      </div>
+      <!-- The bar is the container, so its width (what is left of the row once the heading has
+           shrunk) decides which labels show. em = the bar unit, so the breakpoints hold in every
+           Density. Stages: all labels >= 14.8em, Mark all read's label drops below, all labels
+           drop below 10em. Nothing is ever hidden or clipped. -->
+      <ActionBar label="View actions" inset={false} class="view-actions">
+        <Menu
+          items={viewItems}
+          align="end"
+          label={viewLabel}
+          action={{
+            icon: layoutMeta[app.layout].icon,
+            label: layoutMeta[app.layout].label,
+            ariaLabel: viewLabel,
+            shortcut: 'layout',
+            chevron: true,
+            priority: 1,
           }}
         />
-      </label>
-      {#if assist.setup?.disclosureAccepted}
+        <ActionButton
+          label="Mark all read"
+          ariaLabel="Mark all as read"
+          icon="check-all"
+          shortcut="markAllRead"
+          priority={2}
+          onclick={() => app.markAllRead()}
+        />
+        <ActionButton
+          label="Refresh"
+          icon="refresh"
+          labelMode="never"
+          shortcut="refresh"
+          class={refreshing ? 'spinning' : ''}
+          aria-busy={refreshing}
+          onclick={() => app.startRefresh(true)}
+        />
+      </ActionBar>
+      </div>
+    </div>
+    <div class="search" class:focused={searchFocused}>
+      <Icon name="search" size={16} />
+      {#if showScope}
         <button
-          class="tool"
+          class="scope"
+          title="Search everywhere instead"
+          aria-label={`Searching in ${scopeName}. Search everywhere instead`}
+          onmousedown={(e) => e.preventDefault()}
+          onclick={() => void app.searchEverywhere()}
+        ><span class="scope-name" title="in {scopeName}">in {scopeName}</span><Icon name="close" size={12} /></button>
+      {/if}
+      <input
+        id="search"
+        type="search"
+        aria-label="Search"
+        placeholder="Search"
+        value={app.search}
+        oninput={onSearch}
+        onfocus={() => (searchFocused = true)}
+        onblur={() => (searchFocused = false)}
+        onkeydown={(e) => {
+          if (e.key === 'Backspace' && e.currentTarget.value === '' && app.searchScope) {
+            void app.searchEverywhere();
+          }
+          if (e.key === 'Escape') {
+            app.setSearch('');
+            (e.currentTarget as HTMLInputElement).blur();
+          }
+        }}
+      />
+      {#if !app.search && !searchFocused}<kbd class="hint" aria-hidden="true">/</kbd>{/if}
+      {#if assist.setup?.disclosureAccepted}
+        <ActionButton
           id="assistant-search"
-          class:spinning={assist.searchRun === 'running'}
-          title="Ask the Assistant to search"
-          aria-label="Ask the Assistant to search"
+          label="Ask the Assistant to search"
+          icon="sparkles"
+          labelMode="never"
+          class={assist.searchRun === 'running' ? 'spinning in-field' : 'in-field'}
           aria-busy={assist.searchRun === 'running'}
           disabled={assist.searchRun === 'running'}
           onclick={() => void onAskAssistant()}
-        ><Icon name="sparkles" size={16} /></button>
+        />
       {/if}
-      <Menu items={viewItems} label={viewLabel} align="end" class="tool">
-        <Icon name={layoutMeta[app.layout].icon} size={16} />
-      </Menu>
-      <button class="tool" title="Mark all as read" aria-label="Mark all as read" onclick={() => app.markAllRead()}>
-        <Icon name="check" size={16} />
-      </button>
-      <button
-        class="tool"
-        class:spinning={refreshing}
-        title="Refresh (r)"
-        aria-label="Refresh"
-        onclick={() => app.startRefresh(true)}
-      ><Icon name="refresh" size={16} /></button>
     </div>
     {#if app.hiddenWithoutImage > 0}
       <p class="note" role="status">
@@ -303,9 +340,15 @@
           <EmptyState title="No matches">Try fewer or shorter words.</EmptyState>
         {/if}
       {:else if app.selection.kind === 'allUnread'}
-        <EmptyState title="All caught up">Enjoy the late-summer sun.</EmptyState>
+        <EmptyState title="All caught up">
+          Enjoy the late-summer sun.
+          {#snippet actions()}{@render refreshButton()}{/snippet}
+        </EmptyState>
       {:else}
-        <EmptyState title="Nothing here">No Articles in this view.</EmptyState>
+        <EmptyState title="Nothing here">
+          No Articles in this view.
+          {#snippet actions()}{@render refreshButton()}{/snippet}
+        </EmptyState>
       {/if}
     </div>
   {:else if app.layout === 'cards'}
@@ -384,45 +427,99 @@
     padding: var(--space-inset-lg) var(--space-inset-lg) var(--space-inset-md);
     border-block-end: 1px solid var(--color-border-subtle);
   }
+  /* Row 1 and row 2 stay at most 40rem wide and left-aligned, so in the grid Layouts (where the
+     pane spans the window) the actions sit next to the heading, not at the window's far edge. */
+  .row,
+  .search {
+    max-inline-size: 40rem;
+    min-inline-size: 0;
+  }
+  /* The row is a second size container (em = the bar unit, as in the ActionBar), because the
+     ActionBar itself has no intrinsic width: the row decides how much of itself the bar may take,
+     and the bar then drops labels by its own width. */
+  .row {
+    container: list-row / inline-size;
+    font-size: var(--action-bar-unit);
+  }
+  .row-inner {
+    display: flex;
+    align-items: center;
+    gap: var(--space-inline-sm);
+  }
+  .row-inner > :global(*) {
+    font-size: var(--font-size-body);
+  }
   .heading {
     display: flex;
-    /* The date chip of an Assistant search moves to its own line rather than squeezing the
-       title at the window's minimum width. */
-    flex-wrap: wrap;
+    /* The heading gives way first (two lines, then an ellipsis; full text in the title). */
+    flex: 0 20 auto;
+    min-inline-size: 5rem;
     align-items: baseline;
     gap: var(--space-stack-2xs) var(--space-inline-sm);
-    min-width: 0;
   }
   h1 {
+    min-width: 0;
     font-family: var(--font-family-reading);
     font-size: var(--font-size-title-md);
     font-weight: var(--font-weight-heading);
     line-height: var(--font-line-height-heading);
+    /* It shares its row with the View actions: wrap to two lines before cutting anything
+       off (full text in the title attribute). */
+    display: -webkit-box;
+    -webkit-box-orient: vertical;
+    -webkit-line-clamp: 2;
+    line-clamp: 2;
     overflow: hidden;
-    text-overflow: ellipsis;
-    white-space: nowrap;
+    overflow-wrap: break-word;
   }
   .total {
+    flex: none;
     color: var(--color-text-muted);
     font-size: var(--font-size-small);
     font-variant-numeric: tabular-nums;
   }
-  .controls {
-    display: flex;
-    min-width: 0;
-    align-items: center;
-    gap: var(--space-inline-xs);
+  /* The bar is a size container (zero intrinsic width), so it takes the width it needs by basis
+     and shrinks only after the heading is at its minimum. */
+  .row :global(.view-actions) {
+    flex: 0 1 9.8em;
+    justify-content: flex-end;
+    min-inline-size: calc(var(--action-size) * 3.3);
+  }
+  @container list-row (width >= 28em) {
+    .row :global(.view-actions) {
+      flex-basis: 14.8em;
+    }
+  }
+  /* Too narrow to share: the heading keeps a whole line, the actions get the next one. */
+  @container list-row (width < 16em) {
+    .row-inner {
+      flex-wrap: wrap;
+    }
+    .heading {
+      flex-basis: 100%;
+    }
+    .row :global(.view-actions) {
+      flex-basis: 100%;
+    }
+  }
+  /* Stage 2: Mark all read's label goes first; stage 3: every label goes. Tune against the
+     worst case (Magazine, Large) by measuring; raise a breakpoint, never shrink a target. */
+  @container action-bar (width < 14em) {
+    .row :global(.action[data-priority='2'] .action-label) {
+      display: none;
+    }
+  }
+  @container action-bar (width < 9.5em) {
+    .row :global(.action .action-label) {
+      display: none;
+    }
   }
   .search {
-    flex: 1;
-    min-width: 0;
-    /* Grid Layouts span the window: the field must not stretch with them. */
-    max-width: var(--article-list-search-max-width);
     display: flex;
     align-items: center;
     gap: var(--space-inline-xs);
-    height: var(--control-height);
-    padding-inline: var(--space-inset-sm);
+    block-size: var(--action-size);
+    padding-inline: var(--space-inset-md) var(--space-stack-2xs);
     border: 1px solid var(--color-border-subtle);
     border-radius: var(--radius-control);
     background: var(--color-surface-raised);
@@ -434,7 +531,7 @@
     align-items: center;
     gap: var(--space-stack-2xs);
     max-width: 45%;
-    min-height: 24px;
+    min-height: 28px;
     padding-inline: var(--space-inset-sm);
     border: 0;
     border-radius: var(--radius-pill);
@@ -451,7 +548,7 @@
     gap: var(--space-stack-2xs);
     min-width: 0;
     max-width: 100%;
-    min-height: 24px;
+    min-height: 28px;
     padding-inline: var(--space-inset-sm);
     border: 0;
     border-radius: var(--radius-pill);
@@ -466,7 +563,7 @@
     text-overflow: ellipsis;
     white-space: nowrap;
   }
-  .search:focus-within {
+  .search.focused {
     border-color: var(--color-border-focus);
   }
   input {
@@ -479,25 +576,24 @@
     font: inherit;
     outline: none;
   }
-  .tool,
-  .controls :global(.menu-trigger.tool) {
-    display: inline-flex;
-    align-items: center;
-    justify-content: center;
-    width: var(--control-height);
-    height: var(--control-height);
-    border: 0;
+  .hint {
+    flex: none;
+    padding: 0 var(--space-inset-xs);
+    border: 1px solid var(--color-border-default);
     border-radius: var(--radius-control);
-    background: none;
     color: var(--color-text-muted);
-    cursor: pointer;
+    font-family: var(--font-family-mono);
+    font-size: var(--font-size-caption);
   }
-  .tool:hover,
-  .controls :global(.menu-trigger.tool:hover) {
-    background: var(--color-surface-hover);
-    color: var(--color-text-default);
+  /* The Assistant button sits inside the field, a little smaller than the field itself. */
+  .search :global(.action.in-field) {
+    flex: none;
+    block-size: calc(var(--action-size) - 8px);
+    min-inline-size: calc(var(--action-size) - 8px);
+    inline-size: calc(var(--action-size) - 8px);
   }
-  .spinning :global(svg) {
+  .row :global(.action.spinning svg),
+  .search :global(.action.spinning svg) {
     animation: spin var(--motion-duration-spin) linear infinite;
   }
   @keyframes spin {
@@ -522,7 +618,8 @@
     inset-block-start: calc(var(--space-inset-2xl) * 2.4);
     inset-inline-start: 50%;
     translate: -50% 0;
-    padding: var(--space-inset-xs) var(--space-inset-md);
+    min-block-size: var(--action-size);
+    padding-inline: var(--space-inset-lg);
     border: 0;
     border-radius: var(--radius-pill);
     background: var(--color-accent-default);
@@ -535,6 +632,12 @@
   .empty,
   .list > :global(.viewport) {
     min-height: 0;
+  }
+  .key {
+    margin-inline-start: var(--space-inline-xs);
+    color: var(--color-text-muted);
+    font-family: var(--font-family-mono);
+    font-size: var(--font-size-caption);
   }
   .note {
     color: var(--color-text-muted);
