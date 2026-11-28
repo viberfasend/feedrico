@@ -49,7 +49,7 @@ describe('Stacking layers', () => {
       ['Menu.svelte', '.menu'],
       ['ContextMenu.svelte', '.menu'],
       ['Tooltip.svelte', '.tooltip'],
-      ['IconButton.svelte', '.tooltip'],
+      ['ActionButton.svelte', '.tooltip'],
     ] as const) {
       expect(rule(component(file), selector), `${file} ${selector}`).toMatch(/z-index:\s*var\(--layer-popover\)/);
     }
