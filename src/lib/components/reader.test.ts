@@ -488,3 +488,31 @@ describe('Reader toolbar: Save to Ferrico', () => {
     expect(pane.querySelector('button[aria-label="Save to Ferrico"]')).toBeNull();
   });
 });
+
+describe('Reader bar', () => {
+  // Feature: one labelled "Article actions" bar. Unread is a toggle that shows state (pressed
+  // while the Article is unread), not a button that names the next action.
+  it('is a named toolbar with Star, Unread and Open as labelled toggles and buttons', () => {
+    const pane = renderArticle({ url: 'https://blog.example/post', isRead: false, isStarred: true });
+    const bar = pane.querySelector('[role="toolbar"]') as HTMLElement;
+    expect(bar.getAttribute('aria-label')).toBe('Article actions');
+    const star = bar.querySelector('button[aria-label="Star"]') as HTMLElement;
+    const unread = bar.querySelector('button[aria-label="Unread"]') as HTMLElement;
+    expect(star.getAttribute('aria-pressed')).toBe('true');
+    expect(unread.getAttribute('aria-pressed')).toBe('true');
+    expect(unread.getAttribute('aria-keyshortcuts')).toBe('m');
+    expect(bar.querySelector('button[aria-label="Open on blog.example"] .action-label')?.textContent).toBe('Open');
+    expect(bar.querySelector('button[aria-label^="Mark"]')).toBeNull();
+  });
+
+  it('shows Unread released for a Read Article', () => {
+    const pane = renderArticle({ isRead: true });
+    expect(pane.querySelector('button[aria-label="Unread"]')?.getAttribute('aria-pressed')).toBe('false');
+  });
+
+  it('keeps a More menu for the actions that overflow, and shows the end-of-Article keys', () => {
+    const pane = renderArticle({ url: 'https://blog.example/post' });
+    expect(pane.querySelector('button[aria-label="More Article actions"][data-overflow-only]')).not.toBeNull();
+    expect(pane.querySelector('.end-action kbd')?.textContent).toBe('o');
+  });
+});
