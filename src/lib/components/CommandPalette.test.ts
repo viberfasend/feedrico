@@ -67,6 +67,7 @@ beforeEach(() => {
   app.selection = { kind: 'allUnread' };
   app.selectedIndex = null;
   app.addFeedOpen = false;
+  app.paletteOpen = false;
   app.total = 0;
 });
 
@@ -82,6 +83,16 @@ describe('Command palette', () => {
     await settle();
     flushSync();
     expect(document.querySelector('[role="combobox"]'), 'Ctrl+K again closes it').toBeNull();
+  });
+
+  it('shows the key of an action that has one', async () => {
+    mountApp();
+    await settle();
+    await openPalette();
+    const row = [...document.querySelectorAll('[role="option"]')].find((o) => o.textContent?.includes('Add Feed'))!;
+    expect(row.querySelector('kbd')?.textContent).toBe('a');
+    const none = [...document.querySelectorAll('[role="option"]')].find((o) => o.textContent?.includes('Import OPML'))!;
+    expect(none.querySelector('kbd')).toBeNull();
   });
 
   it('opens on ⌘+K too', async () => {
