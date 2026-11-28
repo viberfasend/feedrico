@@ -31,7 +31,7 @@ describe('build-tokens.mjs', () => {
       // …and colours live in the theme files.
       expect(generated('theme-light.css')).toContain('--color-surface-base:');
       // Primitives are only included for resolution; they are never emitted.
-      for (const file of ['base.css', 'theme-light.css', 'theme-dark.css', 'density-comfortable.css', 'density-compact.css']) {
+      for (const file of ['base.css', 'theme-light.css', 'theme-dark.css', 'density-comfortable.css', 'density-compact.css', 'density-large.css']) {
         expect(generated(file), `${file} emits no primitive tokens`).not.toMatch(/--palette-/);
       }
 
@@ -44,6 +44,7 @@ describe('build-tokens.mjs', () => {
 
       expect(generated('density-comfortable.css')).toMatch(/:root,\n\[data-density="comfortable"\] \{/);
       expect(generated('density-compact.css')).toMatch(/\[data-density="compact"\] \{/);
+      expect(generated('density-large.css')).toMatch(/\[data-density="large"\] \{/);
 
       // Scrollbar tokens exist in both themes (incl. the OS-dark block) and the gate checks them.
       for (const css of [light, dark]) {
@@ -70,3 +71,35 @@ describe('build-tokens.mjs', () => {
     180_000,
   );
 });
+
+// A density that forgets a token silently inherits Comfortable's value, which hides a mistake
+// (a 44 px hit box that shrinks back). So every density declares exactly the same names.
+describe('density token files', () => {
+  const names = (file) => {
+    const out = [];
+    const walk = (node, path) => {
+      if (node && typeof node === 'object' && '$value' in node) out.push(path.join('.'));
+      else for (const [k, v] of Object.entries(node ?? {})) if (!k.startsWith('$')) walk(v, [...path, k]);
+    };
+    walk(JSON.parse(readFileSync(new URL(`../tokens/component/density.${file}.json`, import.meta.url), 'utf8')), []);
+    return out.sort();
+  };
+  const value = (file, path) =>
+    path.split('.').reduce((n, k) => n[k], JSON.parse(readFileSync(new URL(`../tokens/component/density.${file}.json`, import.meta.url), 'utf8'))).$value;
+
+  it('declare the same token names', () => {
+    const comfortable = names('comfortable');
+    expect(comfortable).toContain('action.size');
+    expect(names('compact')).toEqual(comfortable);
+    expect(names('large')).toEqual(comfortable);
+  });
+
+  it('scale the action hit box 32 / 36 / 44 and keep Large list geometry equal to Comfortable', () => {
+    expect(['compact', 'comfortable', 'large'].map((d) => value(d, 'action.size'))).toEqual(['32px', '36px', '44px']);
+    expect(['compact', 'comfortable', 'large'].map((d) => value(d, 'control.height'))).toEqual(['28px', '32px', '40px']);
+    for (const path of ['articleList.row.height', 'cards.textHeight', 'gallery.minTile', 'magazine.bandHeight']) {
+      expect(value('large', path), path).toBe(value('comfortable', path));
+    }
+  });
+});
+

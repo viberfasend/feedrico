@@ -72,7 +72,7 @@
   "iconButton": {
     "$type": "dimension",
     "size": {
-      "$value": "{control.height}"
+      "$value": "{action.size}"
     }
   },
   "input": {
@@ -91,6 +91,62 @@
     "$type": "dimension",
     "triggerHeight": {
       "$value": "{control.height}"
+    }
+  },
+  "action": {
+    "$type": "dimension",
+    "size": {
+      "$value": "32px"
+    },
+    "glyph": {
+      "$value": "18px"
+    },
+    "paddingInline": {
+      "$value": "7px"
+    },
+    "innerGap": {
+      "$value": "6px"
+    },
+    "labelEnd": {
+      "$value": "4px"
+    },
+    "labelSize": {
+      "$value": "{font.size.small}"
+    },
+    "gap": {
+      "$value": "4px"
+    },
+    "bar": {
+      "unit": {
+        "$value": "16px"
+      },
+      "paddingInline": {
+        "$value": "8px"
+      },
+      "paddingBlock": {
+        "$value": "4px"
+      }
+    }
+  },
+  "switch": {
+    "$type": "dimension",
+    "width": {
+      "$value": "36px"
+    },
+    "height": {
+      "$value": "20px"
+    }
+  },
+  "slider": {
+    "$type": "dimension",
+    "thumbSize": {
+      "$value": "16px"
+    }
+  },
+  "splitter": {
+    "$type": "dimension",
+    "hitSize": {
+      "$value": "8px"
     }
   }
 }

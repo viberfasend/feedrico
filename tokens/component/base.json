@@ -37,9 +37,6 @@
   },
   "splitter": {
     "$type": "dimension",
-    "hitSize": {
-      "$value": "8px"
-    },
     "lineWidth": {
       "$value": "2px"
     }
@@ -150,18 +147,6 @@
     "$type": "dimension",
     "trackHeight": {
       "$value": "4px"
-    },
-    "thumbSize": {
-      "$value": "16px"
-    }
-  },
-  "switch": {
-    "$type": "dimension",
-    "width": {
-      "$value": "36px"
-    },
-    "height": {
-      "$value": "20px"
     }
   },
   "brokenFeeds": {
@@ -227,6 +212,20 @@
     },
     "toast": {
       "$value": 40
+    }
+  },
+  "action": {
+    "$type": "dimension",
+    "labelWeight": {
+      "$type": "fontWeight",
+      "$value": "{font.weight.medium}"
+    },
+    "iconStroke": {
+      "$value": "1.75px",
+      "$description": "Stroke of action glyphs in the 20-unit icon grid (other icons stay 1.5). Renders 1.58 / 1.75 / 2.1 px at 18 / 20 / 24 px."
+    },
+    "radius": {
+      "$value": "{radius.control}"
     }
   }
 }
