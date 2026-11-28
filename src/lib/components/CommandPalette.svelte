@@ -6,6 +6,7 @@
   import { app } from '../state.svelte';
   import Dialog from '../ui/Dialog.svelte';
   import Input from '../ui/Input.svelte';
+  import { formatShortcut, type ShortcutId } from '../shortcuts';
   import Icon, { type IconName } from './Icon.svelte';
 
   type Group = 'action' | 'folder' | 'feed';
@@ -14,6 +15,8 @@
     id: string;
     group: Group;
     icon: IconName;
+    /** A ShortcutId: shown as a key when the action has one. */
+    shortcut?: ShortcutId;
     run: () => void;
   }
 
@@ -33,21 +36,21 @@
 
   function actions(): PaletteEntry[] {
     return [
-      { id: 'action:refresh', group: 'action', icon: 'refresh', label: 'Refresh all Feeds', run: () => void app.startRefresh(true) },
-      { id: 'action:addFeed', group: 'action', icon: 'plus', label: 'Add Feed…', run: () => (app.addFeedOpen = true) },
+      { id: 'action:refresh', group: 'action', icon: 'refresh', label: 'Refresh all Feeds', shortcut: 'refresh', run: () => void app.startRefresh(true) },
+      { id: 'action:addFeed', group: 'action', icon: 'plus', label: 'Add Feed…', shortcut: 'addFeed', run: () => (app.addFeedOpen = true) },
       { id: 'action:importOpml', group: 'action', icon: 'import', label: 'Import OPML…', run: () => void app.chooseImportOpml() },
       { id: 'action:exportOpml', group: 'action', icon: 'export', label: 'Export OPML…', run: () => void app.chooseExportOpml() },
       ...(app.brokenFeeds.length
         ? [{ id: 'action:brokenFeeds', group: 'action' as const, icon: 'warning' as const, label: `Broken Feeds (${app.brokenFeeds.length})…`, run: () => (app.brokenFeedsOpen = true) }]
         : []),
-      { id: 'action:markAllRead', group: 'action', icon: 'check', label: 'Mark all as read', run: () => void app.markAllRead() },
+      { id: 'action:markAllRead', group: 'action', icon: 'check', label: 'Mark all as read', shortcut: 'markAllRead', run: () => void app.markAllRead() },
       // Saving to Ferrico needs an open Article with a web link.
       ...(app.article?.url
-        ? [{ id: 'action:saveToFerrico', group: 'action' as const, icon: 'bookmark' as const, label: 'Save Article to Ferrico', run: () => void app.saveToFerrico() }]
+        ? [{ id: 'action:saveToFerrico', group: 'action' as const, icon: 'bookmark' as const, label: 'Save Article to Ferrico', shortcut: 'save' as const, run: () => void app.saveToFerrico() }]
         : []),
       { id: 'action:sidebar', group: 'action', icon: 'library', label: panes.sidebarHidden ? 'Show sidebar' : 'Hide sidebar', run: () => panes.toggleSidebar() },
       { id: 'action:theme', group: 'action', icon: 'sun', label: `Toggle theme (now ${app.theme})`, run: () => app.cycleTheme() },
-      { id: 'action:settings', group: 'action', icon: 'settings', label: 'Open settings…', run: () => void app.openSettings() },
+      { id: 'action:settings', group: 'action', icon: 'settings', label: 'Open settings…', shortcut: 'settings', run: () => void app.openSettings() },
       { id: 'action:openLibrary', group: 'action', icon: 'library', label: 'Open another Library…', run: () => app.showWelcome() },
       { id: 'action:updates', group: 'action', icon: 'update', label: 'Check for updates', run: () => void app.checkForUpdates() },
       // Assistant entries only exist with a setup and an Article in the reader; an entry can
@@ -179,6 +182,7 @@
       >
         <Icon name={entry.icon} size={14} />
         <span class="option-label">{entry.label}</span>
+        {#if entry.shortcut}<kbd class="option-key" aria-hidden="true">{formatShortcut(entry.shortcut)}</kbd>{/if}
       </button>
     {:else}
       <div class="empty">No matches</div>
@@ -225,6 +229,13 @@
     overflow: hidden;
     text-overflow: ellipsis;
     white-space: nowrap;
+  }
+  .option-key {
+    margin-inline-start: auto;
+    padding-inline-start: var(--space-inset-lg);
+    color: var(--color-text-muted);
+    font: inherit;
+    font-size: var(--font-size-caption);
   }
   .empty {
     padding: var(--space-inset-md);
