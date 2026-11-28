@@ -8,7 +8,7 @@
   import { tokens } from '../tokens/runtime.svelte';
   import Button from '../ui/Button.svelte';
   import Dialog from '../ui/Dialog.svelte';
-  import IconButton from '../ui/IconButton.svelte';
+  import ActionButton from '../ui/ActionButton.svelte';
   import FeedIcon from './FeedIcon.svelte';
 
   const OVERSCAN = 6;
@@ -93,24 +93,27 @@
           </div>
           <div class="row-actions">
             {#if feed.siteUrl}
-              <IconButton
+              <ActionButton
                 icon="external"
-                label={`Open the website of ${feed.title}`}
-                title="Open website"
+                label="Open website"
+                ariaLabel={`Open the website of ${feed.title}`}
+                labelMode="never"
                 onclick={() => app.openExternal(feed.siteUrl!)}
               />
             {/if}
-            <IconButton
+            <ActionButton
               icon="refresh"
-              label={retrying.has(feed.id) ? `Retrying ${feed.title}` : `Retry ${feed.title} now`}
-              title="Retry now"
+              label="Retry"
+              ariaLabel={retrying.has(feed.id) ? `Retrying ${feed.title}` : `Retry ${feed.title} now`}
               disabled={retrying.has(feed.id)}
               onclick={() => void retry(feed.id, feed.title)}
             />
-            <IconButton
+            <ActionButton
               icon="close"
-              label={`Unsubscribe from ${feed.title}`}
-              title="Unsubscribe…"
+              label="Unsubscribe"
+              ariaLabel={`Unsubscribe from ${feed.title}`}
+              tooltip="Unsubscribe…"
+              variant="danger"
               onclick={() => (confirm = { ids: [feed.id], name: feed.title })}
             />
           </div>

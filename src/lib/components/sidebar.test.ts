@@ -1,14 +1,22 @@
 import { describe, expect, it } from 'vitest';
 import source from './Sidebar.svelte?raw';
 
-describe('Sidebar footer', () => {
-  // Bug (theme and update buttons unreachable): the footer sits in the fixed 260 px sidebar and
-  // clips silently. Each new icon button pushed the last ones under the Article list. Two icon
-  // buttons plus the More menu fit next to the Library name; everything else goes in the menu.
-  it('keeps at most two icon buttons next to the More menu', () => {
+describe('Sidebar chrome', () => {
+  // The footer holds the Library menu and a labelled Settings button; the old ⋯ More menu and
+  // the sun button (two unlabelled icons that clipped in the fixed sidebar) are gone.
+  it('has a Library menu and a Settings button in the footer, and no More menu', () => {
     const footer = source.slice(source.indexOf('<footer'), source.indexOf('</footer>'));
-    expect(footer.match(/<IconButton\b/g)?.length ?? 0).toBeLessThanOrEqual(2);
     expect(footer).toMatch(/<Menu\b/);
+    expect(footer).toMatch(/label="Settings"/);
+    expect(footer).not.toMatch(/More actions|IconButton/);
+  });
+
+  it('keeps only Add Feed in the header and opens the palette from the Go to row', () => {
+    const header = source.slice(source.indexOf('<header'), source.indexOf('</header>'));
+    expect(header).toMatch(/label="Add Feed"/);
+    expect(header).not.toMatch(/Refresh/);
+    expect(source).toMatch(/aria-label="Go to… \(command palette\)"/);
+    expect(source).toMatch(/app\.paletteOpen = true/);
   });
 });
 

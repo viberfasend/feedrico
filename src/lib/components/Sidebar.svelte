@@ -4,11 +4,12 @@
   import type { FeedNode, FolderNode } from '../api';
   import { assist } from '../assistant-state.svelte';
   import { folderSuggestions } from '../folder-suggestions.svelte';
+  import { formatShortcut } from '../shortcuts';
   import { app, type Selection } from '../state.svelte';
+  import ActionButton from '../ui/ActionButton.svelte';
   import Button from '../ui/Button.svelte';
   import ContextMenu, { type MenuItem } from '../ui/ContextMenu.svelte';
   import Dialog from '../ui/Dialog.svelte';
-  import IconButton from '../ui/IconButton.svelte';
   import Menu from '../ui/Menu.svelte';
   import FeedIcon from './FeedIcon.svelte';
   import FolderSuggestions from './FolderSuggestions.svelte';
@@ -105,30 +106,42 @@
     if (target.kind === 'feed') await app.unsubscribe(target.feed.id);
     else await app.deleteFolder(target.folder.id, unsubscribeFeeds);
   }
-  const moreItems = $derived<MenuItem[]>([
+  const themeItems: { label: string; value: 'system' | 'light' | 'dark' }[] = [
+    { label: 'Follow system', value: 'system' },
+    { label: 'Light', value: 'light' },
+    { label: 'Dark', value: 'dark' },
+  ];
+  // The Library menu: what the footer's old More menu held, plus the theme. Settings and
+  // "Check for updates" live in Settings and the palette, so they are not repeated here.
+  const libraryItems = $derived<MenuItem[]>([
     { label: 'Import OPML…', onclick: () => void app.chooseImportOpml() },
     { label: 'Export OPML…', onclick: () => void app.chooseExportOpml() },
     {
-      label: app.exportProgress ?? 'Export / back up Library…',
+      label: app.exportProgress ?? 'Back up Library…',
       disabled: app.exportProgress !== null,
       onclick: () => void backUpLibrary(),
     },
+    { label: 'Open another Library…', onclick: () => app.showWelcome() },
     ...(app.brokenFeeds.length
       ? [{ label: `Broken Feeds (${app.brokenFeeds.length})…`, onclick: () => (app.brokenFeedsOpen = true) }]
       : []),
-    { label: 'Settings…', onclick: () => void app.openSettings(), separatorBefore: true },
-    { label: 'Open another Library…', onclick: () => app.showWelcome() },
-    { label: 'Check for updates', onclick: () => void app.checkForUpdates() },
     // Assistant entry points exist only with a set-up Assistant (off by default, ADR 0005).
     ...(assist.setup?.disclosureAccepted
       ? [
           {
-            label: 'Suggest Folders for unsorted Feeds…',
+            label: 'Suggest Folders…',
             onclick: () => folderSuggestions.start({ kind: 'topLevel' }),
           },
         ]
       : []),
+    ...themeItems.map((t, i) => ({
+      label: t.label,
+      checked: app.theme === t.value,
+      ...(i === 0 ? { headingBefore: 'Theme', separatorBefore: true } : {}),
+      onclick: () => app.setTheme(t.value),
+    })),
   ]);
+  const libraryName = $derived(app.library?.portable ? 'Portable Library' : (app.library?.name ?? 'Library'));
   const feedsLabel = (n: number) => (n === 1 ? '1 Feed' : `${n} Feeds`);
   async function drop(event: DragEvent, folderId: number | null) {
     event.preventDefault();
@@ -186,8 +199,29 @@
 
 <nav class="sidebar" id="pane-sidebar" aria-label="Feeds" tabindex="-1">
   <header class="brand">
-    <span class="wordmark">Feedrico</span>
+    <span class="wordmark" title="Feedrico">Feedrico</span>
+    <ActionButton
+      label="Add Feed"
+      icon="plus"
+      variant="quiet"
+      labelMode="never"
+      shortcut="addFeed"
+      onclick={() => (app.addFeedOpen = true)}
+    />
   </header>
+  <div class="goto">
+    <button
+      type="button"
+      class="row goto-row"
+      aria-label="Go to… (command palette)"
+      aria-keyshortcuts="Control+K Meta+K"
+      onclick={() => (app.paletteOpen = true)}
+    >
+      <Icon name="goto" size={16} />
+      <span class="title" title="Go to…">Go to…</span>
+      <kbd class="key" aria-hidden="true">{formatShortcut('palette')}</kbd>
+    </button>
+  </div>
 
   <div class="scroll">
     <ul class="group">
@@ -272,27 +306,33 @@
     {:else}
       <div class="onboarding">
         <p>No Feeds yet.</p>
-        <Button variant="primary" onclick={() => (app.addFeedOpen = true)}><Icon name="plus" size={16} /> Add Feed…</Button>
-        <Button onclick={() => void app.chooseImportOpml()}><Icon name="import" size={16} /> Import Feeds…</Button>
       </div>
     {/if}
   </div>
 
   <footer class="footer">
-    <div class="library" title={app.library?.path}>
-      <Icon name="library" size={14} />
-      <span title={app.library?.portable ? 'Portable Library' : (app.library?.name ?? '')}
-        >{app.library?.portable ? 'Portable Library' : (app.library?.name ?? '')}</span
-      >
-    </div>
-    <div class="tools">
-      <IconButton label="Add Feed" icon="plus" onclick={() => (app.addFeedOpen = true)} />
-      <IconButton label={`Theme: ${app.theme}`} icon="sun" onclick={() => app.cycleTheme()} />
-      <!-- The sidebar is a fixed 260 px: occasional actions live here (and in the palette). -->
-      <Menu items={moreItems} label="More actions" align="end" class="more">
-        <Icon name="more" size={16} />
-      </Menu>
-    </div>
+    <!-- The Library name is the Library menu; the sidebar has no spare room for a second row. -->
+    <Menu
+      items={libraryItems}
+      align="start"
+      class="library-trigger"
+      action={{
+        icon: 'library',
+        label: libraryName,
+        ariaLabel: `Library: ${libraryName}`,
+        variant: 'quiet',
+        chevron: true,
+        tooltip: app.library?.path ?? libraryName,
+      }}
+    />
+    <ActionButton
+      label="Settings"
+      icon="settings"
+      variant="quiet"
+      labelMode="never"
+      shortcut="settings"
+      onclick={() => void app.openSettings()}
+    />
   </footer>
 </nav>
 
@@ -361,14 +401,31 @@
   }
   .sidebar {
     display: grid;
-    grid-template-rows: auto 1fr auto;
+    grid-template-columns: minmax(0, 1fr);
+    grid-template-rows: auto auto 1fr auto;
     min-height: 0;
     height: 100%;
     background: var(--color-surface-sunken);
     border-inline-end: 1px solid var(--color-border-subtle);
   }
   .brand {
-    padding: var(--space-inset-lg) var(--space-inset-lg) var(--space-inset-sm);
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: var(--space-inline-sm);
+    padding: var(--space-inset-md) var(--space-inset-sm) var(--space-inset-sm) var(--space-inset-lg);
+  }
+  .goto {
+    padding: 0 var(--space-inset-sm) var(--space-inset-sm);
+  }
+  .goto-row {
+    border: 1px solid var(--color-border-default);
+    color: var(--color-text-muted);
+  }
+  .key {
+    color: var(--color-text-muted);
+    font: inherit;
+    font-size: var(--font-size-caption);
   }
   .wordmark {
     font-family: var(--font-family-reading);
@@ -376,6 +433,11 @@
     font-weight: var(--font-weight-heading);
     color: var(--color-text-accent);
     letter-spacing: -0.01em;
+    /* At a narrow sidebar the wordmark gives way, never the Add Feed button. */
+    min-width: 0;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
   }
   .scroll {
     overflow-y: auto;
@@ -500,38 +562,16 @@
     padding: var(--space-inset-sm) var(--space-inset-md);
     border-block-start: 1px solid var(--color-border-subtle);
   }
-  .library {
-    display: flex;
-    align-items: center;
-    gap: var(--space-inline-xs);
-    min-width: 0;
-    color: var(--color-text-muted);
-    font-size: var(--font-size-caption);
+  .footer :global(.library-trigger) {
+    flex: 1;
+    min-inline-size: 0;
+    justify-content: flex-start;
   }
-  .library span {
+  .footer :global(.library-trigger .action-label) {
+    flex: 1;
+    min-inline-size: 0;
     overflow: hidden;
+    text-align: start;
     text-overflow: ellipsis;
-    white-space: nowrap;
-  }
-  .tools {
-    display: flex;
-  }
-  /* The More trigger lives in Menu.svelte; match the footer's icon buttons. */
-  .tools :global(.more) {
-    display: inline-flex;
-    align-items: center;
-    justify-content: center;
-    width: var(--icon-button-size);
-    height: var(--icon-button-size);
-    border: 0;
-    border-radius: var(--radius-control);
-    background: none;
-    color: var(--color-text-muted);
-    cursor: pointer;
-  }
-  .tools :global(.more:hover),
-  .tools :global(.more[data-state='open']) {
-    background: var(--color-surface-hover);
-    color: var(--color-text-default);
   }
 </style>

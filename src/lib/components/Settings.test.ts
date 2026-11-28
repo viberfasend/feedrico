@@ -1,5 +1,5 @@
 // @vitest-environment happy-dom
-// Settings dialog: opens from Ctrl/⌘+`, the sidebar More menu and the command palette; every
+// Settings dialog: opens from Ctrl/⌘+`, the sidebar Settings button and the command palette; every
 // change writes through to the Library (setSettings) and applies immediately; the refresh timer
 // reschedules; the localStorage theme migrates into the Library once; Portable Mode disables
 // start with OS.
@@ -141,21 +141,14 @@ describe('Settings dialog entry points', () => {
     expect(dialog()).not.toBeNull();
   });
 
-  it('opens from the sidebar More menu', async () => {
+  it('opens from the sidebar Settings button', async () => {
     await mountApp();
-    const more = document.querySelector('button[aria-label="More actions"]') as HTMLElement;
-    expect(more).not.toBeNull();
-    more.dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', bubbles: true, cancelable: true }));
-    flushSync();
-    await settle();
-    const item = [...document.querySelectorAll('[role="menuitem"]')].find((el) =>
-      el.textContent?.includes('Settings'),
-    ) as HTMLElement;
-    expect(item, 'the More menu has a Settings entry').toBeDefined();
-    item.click();
+    const button = document.querySelector('#pane-sidebar button[aria-label="Settings"]') as HTMLElement;
+    expect(button, 'the sidebar footer has a Settings button').not.toBeNull();
+    button.click();
     await settle();
     flushSync();
-    expect(dialog(), 'Settings… opens the dialog').not.toBeNull();
+    expect(dialog(), 'the button opens the dialog').not.toBeNull();
   });
 
   it('opens from the command palette action', async () => {

@@ -63,8 +63,6 @@
     if (app.perf) void started.then(() => import('./lib/perf').then((m) => m.perfSession(app)));
   });
 
-  let paletteOpen = $state(false);
-
   // Pane sizes: preferences from pane-state, bounds from tokens, clamped to the window.
   let windowWidth = $state(window.innerWidth);
   // The shell's own width (0 until measured): the panes share what the shell actually has.
@@ -108,7 +106,7 @@
     // another dialog is open.
     if ((event.metaKey || event.ctrlKey) && event.key.toLowerCase() === 'k') {
       event.preventDefault();
-      if (!app.addFeedOpen) paletteOpen = !paletteOpen;
+      if (!app.addFeedOpen) app.paletteOpen = !app.paletteOpen;
       return;
     }
     // Ctrl/⌘+, toggles the Settings dialog.
@@ -116,7 +114,7 @@
       event.preventDefault();
       if (app.settingsOpen) app.settingsOpen = false;
       else if (!app.addFeedOpen) {
-        paletteOpen = false;
+        app.paletteOpen = false;
         void app.openSettings();
       }
       return;
@@ -244,7 +242,7 @@
   <BrokenFeeds />
 {/if}
 {#if !showGallery}
-  <CommandPalette bind:open={paletteOpen} />
+  <CommandPalette bind:open={app.paletteOpen} />
   <Toasts />
 {/if}
 
