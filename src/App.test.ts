@@ -284,6 +284,19 @@ describe('keyboard reading (j/k/s/m/o/r)', () => {
 });
 
 describe('mark all as read with undo (Henrik)', () => {
+  it('Shift+A marks the View read, but not while typing in the search field', async () => {
+    await mountReady();
+    const input = document.getElementById('search') as HTMLInputElement;
+    input.focus();
+    press('A', { shiftKey: true }, input);
+    await settle();
+    expect(mockApi.markAllRead).not.toHaveBeenCalled();
+    press('A', { shiftKey: true });
+    await settle();
+    expect(mockApi.markAllRead).toHaveBeenCalledWith(app.query());
+    expect(app.addFeedOpen).toBe(false);
+  });
+
   it('marks the whole View read and Undo restores it', async () => {
     await mountReady();
     const btn = [...document.querySelectorAll<HTMLButtonElement>('#pane-list button')].find(

@@ -40,7 +40,8 @@ describe('shortcuts display table', () => {
     expect(handled.length).toBeGreaterThan(10);
     const keys = new Set(Object.values(shortcuts).map((s) => s.key));
     // Arrow keys move spatially in grid Layouts and are documented elsewhere.
-    for (const key of handled.filter((k) => k && !k.startsWith('Arrow'))) {
+    // A shifted letter is handled as its capital (`A`) and listed as `Shift+A`.
+    for (const key of handled.filter((k) => k && !k.startsWith('Arrow')).map((k) => (/^[A-Z]$/.test(k) ? `Shift+${k}` : k))) {
       expect(keys.has(key), `${key} is in the table`).toBe(true);
     }
     for (const id of ['palette', 'settings', 'panes'] satisfies ShortcutId[]) expect(shortcuts[id]).toBeDefined();

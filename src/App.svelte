@@ -143,6 +143,7 @@
       b: () => void app.saveToFerrico(),
       r: () => void app.startRefresh(true),
       a: () => (app.addFeedOpen = true),
+      A: () => app.markAllRead(),
       '/': () => document.getElementById('search')?.focus(),
     };
     if (event.key === ' ') {
