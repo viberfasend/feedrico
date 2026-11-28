@@ -44,6 +44,13 @@ impl FakeServer {
             while !stop_t.load(Ordering::SeqCst) {
                 match listener.accept() {
                     Ok((stream, _)) => {
+                        // On macOS (BSD) an accepted socket inherits O_NONBLOCK from the
+                        // listener, so a read before the client has sent anything fails with
+                        // WouldBlock and the request is dropped. Linux doesn't inherit it,
+                        // which is why this flaked on the macOS runner only.
+                        if stream.set_nonblocking(false).is_err() {
+                            continue;
+                        }
                         handle_conn(stream, status, &chat_body, drip_ms, &requests_t)
                     }
                     Err(e) if e.kind() == std::io::ErrorKind::WouldBlock => {
@@ -242,6 +249,28 @@ fn chat_lines(chunks: &[String]) -> Vec<String> {
         .to_string(),
     );
     lines
+}
+
+#[test]
+fn the_fake_server_waits_for_a_client_that_sends_late() {
+    // A client that connects, then sends its request only after the server has accepted
+    // must still get an answer. With the listener's non-blocking mode inherited by the
+    // accepted socket (macOS), the server dropped such a client: run() then failed with
+    // "dropped the request" instead of TimedOut, Cancelled or the server's answer.
+    let server = FakeServer::start(200, Vec::new(), 0);
+    let addr = server.base.trim_start_matches("http://").to_string();
+    let mut stream = TcpStream::connect(&addr).unwrap();
+    std::thread::sleep(Duration::from_millis(200));
+    stream
+        .write_all(b"GET /api/version HTTP/1.1\r\nHost: x\r\n\r\n")
+        .unwrap();
+    stream
+        .set_read_timeout(Some(Duration::from_secs(10)))
+        .unwrap();
+    let mut answer = String::new();
+    let _ = stream.read_to_string(&mut answer);
+    assert!(answer.starts_with("HTTP/1.1 200"), "got {answer:?}");
+    assert!(answer.contains("0.12.6"));
 }
 
 #[test]
