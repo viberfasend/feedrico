@@ -11,6 +11,8 @@ import {
   todaySince,
   type ArticleDetail,
   type ArticleRow,
+  type FerricoExportProgress,
+  type FerricoStarredStatus,
   type Layout,
   type Layouts,
   type LibraryInfo,
@@ -153,6 +155,7 @@ export class AppState {
     await api.onRefreshProgress((p) => this.onProgress(p));
     await api.onMediaCached(() => this.onMediaCached());
     await api.onArticlesPruned(() => this.onPruned());
+    await api.onFerricoExportProgress((p) => (this.ferricoExport = p));
     try {
       const startup = await api.startup();
       if (startup.kind === 'opened') await this.enter(startup.library);
@@ -215,6 +218,7 @@ export class AppState {
     await this.loadSidebar();
     this.selection = await this.restoredSelection();
     await this.resetList();
+    this.maybeRefreshFerricoStatus();
     this.scheduleRefresh();
   }
 
@@ -600,6 +604,7 @@ export class AppState {
         .then(() => api.setLastView(selectionKey(selection)))
         .catch(() => {});
     }
+    this.maybeRefreshFerricoStatus();
     return this.resetList();
   }
 
@@ -836,6 +841,7 @@ export class AppState {
     this.patchRow(a.id, { isStarred: a.isStarred });
     await api.setStarred(a.id, a.isStarred);
     this.scheduleSidebar();
+    this.maybeRefreshFerricoStatus();
   }
 
   async markAllRead() {
@@ -883,6 +889,64 @@ export class AppState {
       this.notify(errorMessage(e));
     } finally {
       this.savingToFerrico = false;
+    }
+  }
+
+  // ---- Starred → Ferrico bulk export -------------------------------------------------------
+
+  /**
+   * Starred-vs-Ferrico status for the Starred View's banner: `total` starred Articles with a
+   * web link, `notSaved` of those not bookmarked in Ferrico yet. Null until the first check.
+   */
+  ferricoStatus = $state<FerricoStarredStatus | null>(null);
+  /** Why the status check failed (e.g. Ferrico isn't running); the banner shows it. */
+  ferricoStatusError = $state<string | null>(null);
+  ferricoStatusChecking = $state(false);
+  /** Progress of a running starred→Ferrico export; null when idle. */
+  ferricoExport = $state<FerricoExportProgress | null>(null);
+  private ferricoExportRunning = false;
+
+  /** Refreshes the starred-vs-Ferrico indicator; only meaningful while the Starred View is open. */
+  async refreshFerricoStatus() {
+    if (this.perf || this.selection.kind !== 'starred' || this.ferricoStatusChecking) return;
+    this.ferricoStatusChecking = true;
+    try {
+      this.ferricoStatus = await api.starredFerricoStatus();
+      this.ferricoStatusError = null;
+    } catch (e) {
+      this.ferricoStatus = null;
+      this.ferricoStatusError = errorMessage(e);
+    } finally {
+      this.ferricoStatusChecking = false;
+    }
+  }
+
+  /** Re-checks the indicator when the Starred View is the one on screen. */
+  private maybeRefreshFerricoStatus() {
+    if (this.selection.kind === 'starred') void this.refreshFerricoStatus();
+  }
+
+  /**
+   * Exports every starred Article that is not yet in Ferrico, in one go, with progress in the
+   * banner. The shell skips what Ferrico already holds (its POST never dedupes), so this never
+   * creates duplicates. Runs only on an explicit click (spec: network policy).
+   */
+  async exportStarredToFerrico() {
+    if (this.ferricoExportRunning) return;
+    this.ferricoExportRunning = true;
+    this.ferricoExport = { done: 0, total: this.ferricoStatus?.total ?? 0, finished: false };
+    try {
+      const summary = await api.exportStarredToFerrico();
+      const parts = [`Saved ${summary.saved} to Ferrico`];
+      if (summary.skipped) parts.push(`${summary.skipped} already there`);
+      if (summary.failed) parts.push(`${summary.failed} failed`);
+      this.notify(parts.join(', '));
+    } catch (e) {
+      this.notify(errorMessage(e));
+    } finally {
+      this.ferricoExport = null;
+      this.ferricoExportRunning = false;
+      void this.refreshFerricoStatus();
     }
   }
 

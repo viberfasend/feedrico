@@ -278,6 +278,34 @@ export interface FerricoSaved {
   createdAt: number;
 }
 
+/**
+ * Starred-vs-Ferrico status for the Starred View's export banner. `total` counts the starred
+ * Articles with a web link (the ones Ferrico can hold); `notSaved` of those are not bookmarked
+ * in Ferrico yet.
+ */
+export interface FerricoStarredStatus {
+  total: number;
+  notSaved: number;
+}
+
+/** Progress of a running starred→Ferrico export (event `ferrico-export-progress`). */
+export interface FerricoExportProgress {
+  done: number;
+  total: number;
+  finished: boolean;
+}
+
+/** What `export_starred_to_ferrico` resolved to. */
+export interface FerricoExportSummary {
+  /** Starred Articles with a web link that were considered. */
+  total: number;
+  saved: number;
+  /** Already in Ferrico (lookup said so) — skipped, Ferrico's POST never dedupes. */
+  skipped: number;
+  /** The POST was rejected for these; the rest still went through. */
+  failed: number;
+}
+
 export const api = {
   startup: () => invoke<Startup>('startup'),
   recentLibraries: () => invoke<string[]>('recent_libraries'),
@@ -345,6 +373,12 @@ export const api = {
   openExternal: (url: string) => invoke<void>('open_external', { url }),
   /** Saves an Article to Ferrico's local bookmark manager via its 127.0.0.1 API. */
   saveToFerrico: (input: FerricoSaveInput) => invoke<FerricoSaved>('save_to_ferrico', { input }),
+  /** How many starred Articles are not yet bookmarked in Ferrico (loopback lookups). */
+  starredFerricoStatus: () => invoke<FerricoStarredStatus>('starred_ferrico_status'),
+  /** Saves every starred Article not yet in Ferrico; progress streams as events. */
+  exportStarredToFerrico: () => invoke<FerricoExportSummary>('export_starred_to_ferrico'),
+  onFerricoExportProgress: (cb: (p: FerricoExportProgress) => void): Promise<UnlistenFn> =>
+    listen<FerricoExportProgress>('ferrico-export-progress', (e) => cb(e.payload)),
   appVersion: () => getVersion(),
   checkForUpdates: () => invoke<UpdateStatus>('check_for_updates'),
   refresh: (force: boolean) => invoke<boolean>('refresh', { force }),
