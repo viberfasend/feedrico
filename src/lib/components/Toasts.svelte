@@ -9,6 +9,8 @@
       message={toast.message}
       action={toast.action}
       onDismiss={() => app.dismiss(toast.id)}
+      onHold={() => app.holdToast(toast.id)}
+      onRelease={() => app.releaseToast(toast.id)}
     />
   {/each}
 </div>

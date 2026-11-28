@@ -91,6 +91,31 @@ describe('Toasts', () => {
     }
   });
 
+  it('waits while the toast is hovered or focused, and resumes afterwards', () => {
+    vi.useFakeTimers();
+    try {
+      app.notify('Marked as read', { label: 'Undo', run: () => {} });
+      flushSync();
+      const toast = document.body.querySelector('.toast')!;
+      vi.advanceTimersByTime(3000);
+      toast.dispatchEvent(new MouseEvent('mouseenter'));
+      vi.advanceTimersByTime(60000);
+      flushSync();
+      expect(document.body.querySelectorAll('.toast'), 'hover holds it').toHaveLength(1);
+      toast.dispatchEvent(new MouseEvent('mouseleave'));
+      toast.dispatchEvent(new FocusEvent('focusin', { bubbles: true }));
+      vi.advanceTimersByTime(60000);
+      flushSync();
+      expect(document.body.querySelectorAll('.toast'), 'focus holds it too').toHaveLength(1);
+      toast.dispatchEvent(new FocusEvent('focusout', { bubbles: true }));
+      vi.advanceTimersByTime(8000);
+      flushSync();
+      expect(document.body.querySelectorAll('.toast'), 'it goes after it is left').toHaveLength(0);
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
   it('dismiss(id) removes exactly that toast', () => {
     app.notify('one');
     app.notify('two');
