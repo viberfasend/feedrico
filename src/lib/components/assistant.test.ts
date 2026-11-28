@@ -121,6 +121,15 @@ describe('visibility', () => {
     expect(assist.menuOpen).toBe(true);
   });
 
+  it('opens the More menu instead when a narrow bar has hidden the Assistant button', async () => {
+    await render();
+    // The bar's container query hides priority-3 actions; happy-dom has no container queries.
+    q('.assistant-trigger')!.style.display = 'none';
+    press('i');
+    expect(assist.menuOpen).toBe(false);
+    expect(q('button[aria-label="More Article actions"]')!.getAttribute('aria-expanded')).toBe('true');
+  });
+
   it('ignores the shortcut while typing', async () => {
     await render();
     const input = document.createElement('input');
@@ -365,7 +374,8 @@ describe('entries and the Summarize shortcut (#116)', () => {
     press('i');
     expect(assist.menuOpen).toBe(true);
     const labels = [...document.querySelectorAll('.menu-item')].map((el) => el.textContent?.trim());
-    expect(labels).toContain('Summarize (u)');
+    expect(labels.some((l) => l?.startsWith('Summarize'))).toBe(true);
+    expect(labels.every((l) => !l?.includes('(u)'))).toBe(true);
     expect(labels).toContain('Explain simply');
   });
 

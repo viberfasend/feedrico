@@ -32,6 +32,8 @@ export interface AssistantEntry {
   id: string;
   /** The item in the Assistant menu. */
   menuLabel: string;
+  /** A key shown in the menu, as <kbd>, when the entry has one. */
+  shortcut?: string;
   /** The command palette entry. */
   paletteLabel: string;
   /** Names the run in the panel. */
@@ -48,7 +50,8 @@ export interface AssistantEntry {
 export const assistantEntries: AssistantEntry[] = [
   {
     id: 'summarize',
-    menuLabel: 'Summarize (u)',
+    menuLabel: 'Summarize',
+    shortcut: 'u',
     paletteLabel: 'Assistant: Summarize this Article',
     title: 'Summary',
     action: (articleId) => ({ kind: 'summarize', articleId }),

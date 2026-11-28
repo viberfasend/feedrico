@@ -1,6 +1,7 @@
 <script lang="ts">
   import { hostOf } from '../format';
   import { hasContent, showLeadImage } from '../reader-media';
+  import { formatShortcut } from '../shortcuts';
   import { app } from '../state.svelte';
   import EmptyState from './EmptyState.svelte';
   import Icon from './Icon.svelte';
@@ -26,9 +27,10 @@
   let headingHidden = $state(false);
   $effect(() => {
     if (!heading || !scroller) return;
+    const barHeight = scroller.querySelector<HTMLElement>('.toolbar')?.offsetHeight ?? 48;
     const observer = new IntersectionObserver(([entry]) => (headingHidden = !(entry?.isIntersecting ?? true)), {
       root: scroller,
-      rootMargin: '-48px 0px 0px 0px',
+      rootMargin: `-${barHeight}px 0px 0px 0px`,
     });
     observer.observe(heading);
     return () => observer.disconnect();
@@ -87,11 +89,12 @@
           <button class="end-action" onclick={() => app.openInBrowser()}>
             <Icon name="external" size={16} />
             <span>Open on {hostOf(article.url) || 'the web'}</span>
+            <kbd>{formatShortcut('open')}</kbd>
           </button>
         {/if}
         {#if next}
           <button class="end-action next" onclick={() => void app.move(1)}>
-            <span class="next-label">Next <kbd>j</kbd></span>
+            <span class="next-label">Next <kbd>{formatShortcut('next')}</kbd></span>
             <span class="next-title">{next.title}</span>
           </button>
         {/if}
@@ -118,7 +121,7 @@
     /* Scrolling stops here instead of chaining to the window once the Article ends. */
     overscroll-behavior-y: none;
     /* Focused links never hide under the sticky toolbar. */
-    scroll-padding-block-start: calc(var(--icon-button-size) + var(--space-inset-md));
+    scroll-padding-block-start: calc(var(--action-size) + 2 * var(--action-bar-padding-block) + var(--space-inset-md));
     background: var(--color-surface-raised);
     user-select: text;
     /* Wide images size themselves against the pane, not the text column (cqi units). */
@@ -158,6 +161,9 @@
     text-align: start;
     cursor: pointer;
     transition: background-color var(--motion-duration-fast) var(--motion-easing-standard);
+  }
+  .end-action kbd {
+    margin-inline-start: auto;
   }
   .end-action:hover {
     background: var(--color-surface-hover);
@@ -338,19 +344,20 @@
     position: absolute;
     top: var(--space-inset-xs);
     right: var(--space-inset-xs);
-    padding: var(--space-inset-xs) var(--space-inset-sm);
+    min-height: 28px;
+    padding: var(--space-inset-xs) 8px;
     border: 1px solid var(--color-border-subtle);
     border-radius: var(--radius-pill);
-    background: var(--color-surface-raised);
-    color: var(--color-text-muted);
+    background: var(--color-action-secondary-surface);
+    color: var(--color-action-secondary-text);
     font-family: var(--font-family-ui);
     font-size: var(--font-size-caption);
     line-height: 1.2;
     cursor: pointer;
   }
   .content :global(.code-copy:hover) {
-    background: var(--color-surface-hover);
-    color: var(--color-text-default);
+    background: var(--color-action-secondary-surface-hover);
+    color: var(--color-action-secondary-text);
   }
   .content :global(.code-copy.copied) {
     color: var(--color-status-success-text);
