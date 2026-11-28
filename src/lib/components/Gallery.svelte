@@ -44,6 +44,7 @@
         <select bind:value={density}>
           <option value="comfortable">comfortable</option>
           <option value="compact">compact</option>
+          <option value="large">large</option>
         </select>
       </label>
     </div>

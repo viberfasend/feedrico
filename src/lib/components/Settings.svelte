@@ -164,16 +164,35 @@
                       <div class="row">
                         <div class="row-text">
                           <span class="label">Density</span>
-                          <span class="desc">Compact fits more Articles and Feeds on screen.</span>
+                          <span class="desc"
+                            >How big buttons, rows and controls are. Large is easier to hit with a touchpad, a touch
+                            screen or an unsteady hand.</span
+                          >
                         </div>
                         <Segmented
                           label="Density"
                           value={s.appearance.density}
                           options={[
-                            { value: 'comfortable', label: 'Comfortable' },
                             { value: 'compact', label: 'Compact' },
+                            { value: 'comfortable', label: 'Comfortable' },
+                            { value: 'large', label: 'Large' },
                           ]}
                           onchange={(v: Density) => setAppearance({ density: v })}
+                        />
+                      </div>
+                      <div class="row">
+                        <div class="row-text">
+                          <span class="label">Button labels</span>
+                          <span class="desc">Labels hide where a pane is too narrow. Tooltips always name the button and its key.</span>
+                        </div>
+                        <Segmented
+                          label="Button labels"
+                          value={s.appearance.buttonLabels ?? 'show'}
+                          options={[
+                            { value: 'show', label: 'With labels' },
+                            { value: 'hide', label: 'Icons only' },
+                          ]}
+                          onchange={(v: 'show' | 'hide') => setAppearance({ buttonLabels: v })}
                         />
                       </div>
                       <div class="row">

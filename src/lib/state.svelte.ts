@@ -253,6 +253,7 @@ export class AppState {
     applyTheme(settings.appearance.theme);
     applyDensity(settings.appearance.density);
     document.documentElement.dataset.unreadCounts = settings.appearance.unreadCounts ?? 'show';
+    document.documentElement.dataset.buttonLabels = settings.appearance.buttonLabels ?? 'show';
     const root = document.documentElement;
     root.style.setProperty('--reader-measure', `${settings.reader.measure}ch`);
     root.style.setProperty('--reader-font-size', `${settings.reader.fontSize}px`);

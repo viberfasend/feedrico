@@ -117,6 +117,8 @@ export interface AppearanceSettings {
   density: Density;
   /** Unread numbers in the sidebar and list header; `hide` shows a dot instead. */
   unreadCounts?: 'show' | 'hide';
+  /** Text next to action icons; `hide` shows icons only. Absent in Libraries from before it existed. */
+  buttonLabels?: 'show' | 'hide';
 }
 
 export interface ReaderSettings {

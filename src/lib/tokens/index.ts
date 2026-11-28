@@ -1,7 +1,7 @@
 export { t, type Tokens } from './generated/tokens';
 
 export type Theme = 'system' | 'light' | 'dark';
-export type Density = 'comfortable' | 'compact';
+export type Density = 'comfortable' | 'compact' | 'large';
 
 /**
  * Themes and densities are token sets selected by root attributes, so switching is a single
