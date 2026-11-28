@@ -183,6 +183,7 @@ beforeEach(() => {
   assistantSetup = null;
   assist.reset();
   app.settingsOpen = false;
+  app.paletteOpen = false;
   app.brokenFeedsOpen = false;
   app.addFeedOpen = false;
   app.selectedIndex = null;

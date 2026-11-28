@@ -56,9 +56,9 @@ describe('first run', () => {
     expect(buttons).toContain('Add a website or Feed…');
     expect(buttons).toContain('Import a list of Feeds…');
     expect(document.getElementById('pane-reader')?.textContent).not.toContain('Pick an Article');
-    for (const button of document.querySelectorAll('#pane-sidebar .onboarding button')) {
-      expect(button.classList.contains('btn'), 'sidebar onboarding uses the library Button').toBe(true);
-    }
-    expect(document.querySelectorAll('#pane-sidebar .onboarding button').length).toBe(2);
+    // The list's empty state owns the two first steps; the sidebar block keeps only its words
+    // instead of repeating the same buttons beside them.
+    expect(document.querySelector('#pane-sidebar .onboarding')?.textContent).toContain('No Feeds yet.');
+    expect(document.querySelectorAll('#pane-sidebar .onboarding button').length).toBe(0);
   });
 });

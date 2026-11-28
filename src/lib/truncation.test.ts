@@ -11,6 +11,8 @@ const root = join(__dirname, 'components');
 const allowlist: Record<string, string> = {
   'CommandPalette.svelte .option-label':
     'The option button names itself from this text, and the palette is keyboard-driven.',
+  'Sidebar.svelte .action-label)':
+    'The label is rendered inside ActionButton (the Library menu trigger), whose tooltip carries the full name.',
 };
 
 function svelteFiles(dir: string): string[] {
@@ -94,6 +96,7 @@ describe('truncated text', () => {
         const key = `${base} ${selector.trim().split(/\s+/).pop()}`;
         found.push(key);
         it(`${name}: ${selector.trim()} has its full text in title`, () => {
+          if (key in allowlist) return;
           const t = target(selector);
           const hits = openingTags(markup).filter((tag) => matches(tag, t));
           expect(hits.length, 'no markup matches this selector').toBeGreaterThan(0);

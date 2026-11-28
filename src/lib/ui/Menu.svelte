@@ -27,6 +27,7 @@
     labelMode?: 'auto' | 'never';
     chevron?: boolean;
     shortcut?: string;
+    tooltip?: string;
   }
 </script>
 
