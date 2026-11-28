@@ -11,6 +11,22 @@
     headingBefore?: string;
     /** Makes this a radio item (`menuitemradio`); consecutive radio items form one group. */
     checked?: boolean;
+    /** A ShortcutId (or canonical key); shown right-aligned as <kbd>, muted. */
+    shortcut?: string;
+    /** A leading glyph. */
+    icon?: IconName;
+  }
+
+  /** The trigger drawn as an ActionButton instead of the bare default. */
+  export interface MenuAction {
+    icon: IconName;
+    label: string;
+    ariaLabel?: string;
+    variant?: 'primary' | 'secondary' | 'quiet' | 'danger';
+    priority?: 1 | 2 | 3;
+    labelMode?: 'auto' | 'never';
+    chevron?: boolean;
+    shortcut?: string;
   }
 </script>
 
@@ -18,12 +34,17 @@
   import { DropdownMenu } from 'bits-ui';
   import type { Snippet } from 'svelte';
   import Icon from '../components/Icon.svelte';
+  import type { IconName } from '../components/Icon.svelte';
+  import ActionButton from './ActionButton.svelte';
+  import { ariaKeyshortcuts, formatShortcut } from '../shortcuts';
 
   let {
     items,
     label,
     open = $bindable(false),
     align = 'start',
+    action,
+    overflowOnly = false,
     class: klass = '',
     children,
   }: {
@@ -32,9 +53,13 @@
     label?: string;
     open?: boolean;
     align?: 'start' | 'center' | 'end';
+    /** Draws the trigger as an ActionButton (then `children` is not used). */
+    action?: MenuAction;
+    /** Marks the trigger `data-overflow-only`, so a bar can hide it until actions overflow. */
+    overflowOnly?: boolean;
     class?: string;
-    /** The trigger content. */
-    children: Snippet;
+    /** The trigger content (the default trigger only). */
+    children?: Snippet;
   } = $props();
 
   /** Consecutive radio items share one RadioGroup, started again by a heading or separator. */
@@ -53,10 +78,23 @@
   });
 </script>
 
+{#snippet extras(item: MenuItem)}
+  {#if item.shortcut}<kbd class="item-key" aria-hidden="true">{formatShortcut(item.shortcut)}</kbd>{/if}
+{/snippet}
+
 <DropdownMenu.Root bind:open>
   <DropdownMenu.Trigger>
     {#snippet child({ props })}
-      <button {...props} type="button" aria-label={label} title={label} class="menu-trigger {klass}">{@render children()}</button>
+      {#if action}
+        <ActionButton
+          {...props}
+          {...action}
+          data-overflow-only={overflowOnly ? '' : undefined}
+          class="menu-trigger {klass}"
+        />
+      {:else}
+        <button {...props} type="button" aria-label={label} title={label} class="menu-trigger {klass}" data-overflow-only={overflowOnly ? '' : undefined}>{@render children?.()}</button>
+      {/if}
     {/snippet}
   </DropdownMenu.Trigger>
   <DropdownMenu.Portal>
@@ -80,10 +118,10 @@
                         onSelect={() => item.onclick()}
                       >
                         {#snippet child({ props: itemProps })}
-                          <div {...itemProps} class="menu-item">
+                          <div {...itemProps} class="menu-item" aria-keyshortcuts={item.shortcut ? ariaKeyshortcuts(item.shortcut) : undefined}>
                             <!-- 1.4.1: the chosen item needs more than bold text to stand out. -->
                             <span class="radio-mark" aria-hidden="true">{#if item.checked}<Icon name="check" size={14} />{/if}</span>
-                            {item.label}
+                            {item.label}{@render extras(item)}
                           </div>
                         {/snippet}
                       </DropdownMenu.RadioItem>
@@ -99,8 +137,8 @@
                   onSelect={() => item.onclick()}
                 >
                   {#snippet child({ props: itemProps })}
-                    <div {...itemProps} class="menu-item" class:danger={item.danger}>
-                      {item.label}
+                    <div {...itemProps} class="menu-item" class:danger={item.danger} aria-keyshortcuts={item.shortcut ? ariaKeyshortcuts(item.shortcut) : undefined}>
+                      {#if item.icon}<span class="item-icon" aria-hidden="true"><Icon name={item.icon} size={16} /></span>{/if}{item.label}{@render extras(item)}
                     </div>
                   {/snippet}
                 </DropdownMenu.Item>
@@ -144,6 +182,18 @@
   }
   .menu-item[aria-checked='true'] {
     font-weight: var(--font-weight-strong);
+  }
+  .item-icon {
+    display: inline-flex;
+    flex: none;
+    margin-inline-end: var(--space-inline-sm);
+  }
+  .item-key {
+    margin-inline-start: auto;
+    padding-inline-start: var(--space-inset-lg);
+    color: var(--color-text-muted);
+    font: inherit;
+    font-size: var(--font-size-caption);
   }
   .radio-mark {
     display: inline-flex;

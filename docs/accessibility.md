@@ -22,7 +22,7 @@ there — no real layout in a DOM emulator; the token build owns contrast).
 | 2.4.6 | Headings and labels | Dialog titles, labelled panes, labelled icon buttons (`aria-label`), labelled inputs and selects | — |
 | 2.4.7 | Focus visible | One global `:focus-visible` ring from tokens (`--color-border-focus`, 3:1 checked) | — |
 | 2.4.11 | Focus not obscured | The Article list header is a separate grid row above the scroll viewport, so a focused row can never sit under it; the keep-in-view effect scrolls it fully into view | — |
-| 2.5.8 | Target size (24×24) | Component tokens keep icon buttons at 28 px in compact density; the sidebar disclosure button was 16 px wide and now matches the row height (26 px compact) | Spot-check at 200% zoom |
+| 2.5.8 | Target size (24×24) | Every action (`ActionButton`, and `IconButton` on top of it) is `action.size`: 36 px in Comfortable, 32 px in Compact, 44 px in Large (also WCAG 2.5.5), and its glyph scales with it (20 / 18 / 24 px). Disabled actions use `aria-disabled`, so they stay focusable. Tooltips and menu rows show the action's key (`aria-keyshortcuts` too); the sidebar disclosure button was 16 px wide and now matches the row height (26 px compact) | Spot-check at 200% zoom |
 | 3.2.6 | Consistent help | — | n/a in v1 |
 | 4.1.2 | Name, role, value | listbox/option with `aria-selected`, `aria-setsize`/`aria-posinset` on every rendered row ("5 of 1,240"), `aria-pressed` on toggles, `role="status"` live region on toasts and the "N Articles without images" note, `role="progressbar"` on refresh, `role="alert"` on Add Feed errors | Screen reader pass |
 | 4.1.3 | Status messages | Toasts and the gallery note are in a polite live region; refresh progress is a progressbar | — |

@@ -1,13 +1,17 @@
 <script lang="ts">
   import { Tooltip } from 'bits-ui';
   import type { Snippet } from 'svelte';
+  import { formatShortcut } from '../shortcuts';
 
   let {
     text,
+    shortcut,
     side = 'top',
     children,
   }: {
     text: string;
+    /** A ShortcutId; shown after the text as <kbd>. */
+    shortcut?: string;
     side?: 'top' | 'right' | 'bottom' | 'left';
     /** The wrapped trigger content. */
     children: Snippet;
@@ -24,7 +28,7 @@
     <Tooltip.Portal>
       <Tooltip.Content {side} sideOffset={4}>
         {#snippet child({ props, wrapperProps })}
-          <div {...wrapperProps}><div {...props} class="tooltip">{text}</div></div>
+          <div {...wrapperProps}><div {...props} class="tooltip">{text}{#if shortcut} <kbd>{formatShortcut(shortcut)}</kbd>{/if}</div></div>
         {/snippet}
       </Tooltip.Content>
     </Tooltip.Portal>
@@ -45,5 +49,12 @@
     color: var(--color-text-default);
     font-size: var(--font-size-caption);
     box-shadow: var(--shadow-overlay);
+  }
+  .tooltip kbd {
+    padding-inline: var(--space-inset-xs);
+    border: 1px solid var(--color-border-default);
+    border-radius: var(--radius-control);
+    color: var(--color-text-muted);
+    font: inherit;
   }
 </style>
