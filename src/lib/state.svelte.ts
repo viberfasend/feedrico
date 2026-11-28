@@ -133,6 +133,8 @@ export class AppState {
   }
   /** The Settings dialog. */
   settingsOpen = $state(false);
+  /** The command palette: lifted here so the sidebar's "Go to…" row can open it. */
+  paletteOpen = $state(false);
   /** Total size of the Library folder and of its media cache, for the Settings dialog. */
   librarySize = $state<number | null>(null);
   mediaSize = $state<number | null>(null);
@@ -1034,10 +1036,33 @@ export class AppState {
   notify(message: string, action?: Toast['action']) {
     const toast = { id: ++this.toastId, message, action };
     this.toasts = [...this.toasts, toast];
-    setTimeout(() => this.dismiss(toast.id), action ? 8000 : 4000);
+    this.toastTimers.set(toast.id, { left: action ? 8000 : 4000, started: 0, handle: undefined });
+    this.releaseToast(toast.id);
+  }
+
+  private toastTimers = new Map<number, { left: number; started: number; handle: ReturnType<typeof setTimeout> | undefined }>();
+
+  /** Stops a toast's dismiss timer while someone hovers or focuses it. */
+  holdToast(id: number) {
+    const t = this.toastTimers.get(id);
+    if (!t || t.handle === undefined) return;
+    clearTimeout(t.handle);
+    t.handle = undefined;
+    t.left = Math.max(1500, t.left - (Date.now() - t.started));
+  }
+
+  /** Starts (or resumes) a toast's dismiss timer. */
+  releaseToast(id: number) {
+    const t = this.toastTimers.get(id);
+    if (!t || t.handle !== undefined) return;
+    t.started = Date.now();
+    t.handle = setTimeout(() => this.dismiss(id), t.left);
   }
 
   dismiss(id: number) {
+    const t = this.toastTimers.get(id);
+    if (t?.handle !== undefined) clearTimeout(t.handle);
+    this.toastTimers.delete(id);
     this.toasts = this.toasts.filter((t) => t.id !== id);
   }
 }
