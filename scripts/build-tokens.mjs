@@ -122,6 +122,17 @@ const runs = [
     ],
   },
   {
+    source: ['tokens/component/density.large.json'],
+    include: ['tokens/semantic/base.json'],
+    files: [
+      {
+        destination: 'density-large.css',
+        format: 'css/feedrico-scoped',
+        options: { selector: '[data-density="large"]' },
+      },
+    ],
+  },
+  {
     // Names are identical across themes and densities, so one representative set types them all.
     source: [
       'tokens/semantic/base.json',

@@ -170,6 +170,35 @@
       "track": {
         "$value": "#00000000"
       }
+    },
+    "action": {
+      "quiet": {
+        "text": {
+          "$value": "{palette.paper.700}"
+        }
+      },
+      "secondary": {
+        "surface": {
+          "$value": "{palette.paper.200}"
+        },
+        "surfaceHover": {
+          "$value": "{palette.paper.300}"
+        },
+        "text": {
+          "$value": "{palette.paper.900}"
+        }
+      },
+      "pressed": {
+        "surface": {
+          "$value": "{palette.amber.200}"
+        },
+        "surfaceHover": {
+          "$value": "{palette.amber.300}"
+        },
+        "text": {
+          "$value": "{palette.amber.800}"
+        }
+      }
     }
   },
   "shadow": {
