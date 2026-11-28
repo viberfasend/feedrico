@@ -109,6 +109,7 @@
     justify-items: center;
     gap: var(--space-stack-sm);
     margin-block-start: var(--space-stack-md);
+    inline-size: 100%;
   }
   .row {
     display: flex;
@@ -120,7 +121,7 @@
     display: inline-flex;
     align-items: center;
     gap: var(--space-inline-sm);
-    height: var(--control-height);
+    height: 40px;
     padding-inline: var(--space-inset-lg);
     border: 1px solid var(--color-border-default);
     border-radius: var(--radius-control);
@@ -136,7 +137,10 @@
     cursor: progress;
   }
   .primary {
-    height: calc(var(--control-height) + var(--space-inset-sm));
+    /* The one accent button of the screen: the whole card wide and 44 px tall. */
+    justify-content: center;
+    inline-size: 100%;
+    height: 44px;
     padding-inline: var(--space-inset-xl);
     border-color: transparent;
     background: var(--color-accent-default);
@@ -168,6 +172,8 @@
   }
   .link {
     width: 100%;
+    min-height: 36px;
+    height: auto;
     border: 0;
     background: none;
     justify-content: flex-start;
