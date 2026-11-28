@@ -41,6 +41,7 @@ pub const DEFAULT_PRUNE_UNREAD_DAYS: u32 = 365;
 const THEME_KEY: &str = "appearance.theme";
 const DENSITY_KEY: &str = "appearance.density";
 const UNREAD_COUNTS_KEY: &str = "appearance.unreadCounts";
+const BUTTON_LABELS_KEY: &str = "appearance.buttonLabels";
 const READER_FONT_FAMILY_KEY: &str = "reader.fontFamily";
 const READER_FONT_SIZE_KEY: &str = "reader.fontSize";
 const READER_MEASURE_KEY: &str = "reader.measure";
@@ -82,6 +83,8 @@ pub enum Density {
     #[default]
     Comfortable,
     Compact,
+    /// Bigger buttons, rows and controls, for touchpads, touch screens and unsteady hands.
+    Large,
 }
 
 /// Unread numbers in the sidebar and list header. `Hide` shows a dot instead, for readers who
@@ -89,6 +92,16 @@ pub enum Density {
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize)]
 #[serde(rename_all = "lowercase")]
 pub enum UnreadCounts {
+    #[default]
+    Show,
+    Hide,
+}
+
+/// Text labels next to action icons. `Hide` shows icons only; labels also drop on their own
+/// where a pane is too narrow.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum ButtonLabels {
     #[default]
     Show,
     Hide,
@@ -109,6 +122,8 @@ pub struct AppearanceSettings {
     pub density: Density,
     #[serde(default)]
     pub unread_counts: UnreadCounts,
+    #[serde(default)]
+    pub button_labels: ButtonLabels,
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
@@ -357,6 +372,9 @@ impl Library {
         if let Some(v) = self.setting(UNREAD_COUNTS_KEY)? {
             s.appearance.unread_counts = v;
         }
+        if let Some(v) = self.setting(BUTTON_LABELS_KEY)? {
+            s.appearance.button_labels = v;
+        }
         if let Some(v) = self.setting(READER_FONT_FAMILY_KEY)? {
             s.reader.font_family = v;
         }
@@ -418,6 +436,7 @@ impl Library {
         write(&tx, THEME_KEY, settings.appearance.theme)?;
         write(&tx, DENSITY_KEY, settings.appearance.density)?;
         write(&tx, UNREAD_COUNTS_KEY, settings.appearance.unread_counts)?;
+        write(&tx, BUTTON_LABELS_KEY, settings.appearance.button_labels)?;
         write(&tx, READER_FONT_FAMILY_KEY, settings.reader.font_family)?;
         write(&tx, READER_FONT_SIZE_KEY, settings.reader.font_size)?;
         write(&tx, READER_MEASURE_KEY, settings.reader.measure)?;
@@ -451,6 +470,7 @@ mod tests {
         assert_eq!(settings.appearance.theme, Theme::System);
         assert_eq!(settings.appearance.density, Density::Comfortable);
         assert_eq!(settings.appearance.unread_counts, UnreadCounts::Show);
+        assert_eq!(settings.appearance.button_labels, ButtonLabels::Show);
         assert_eq!(settings.reader.font_family, ReaderFontFamily::Serif);
         assert_eq!(settings.reader.font_size, 18);
         assert_eq!(settings.reader.measure, 66);
@@ -476,8 +496,9 @@ mod tests {
         let settings = Settings {
             appearance: AppearanceSettings {
                 theme: Theme::Dark,
-                density: Density::Compact,
+                density: Density::Large,
                 unread_counts: UnreadCounts::Hide,
+                button_labels: ButtonLabels::Hide,
             },
             reader: ReaderSettings {
                 font_family: ReaderFontFamily::Sans,
@@ -613,6 +634,7 @@ mod tests {
         for (key, value) in [
             ("appearance.theme", "\"blue\""),
             ("appearance.density", "\"cozy\""),
+            ("appearance.buttonLabels", "\"sometimes\""),
             ("reader.fontFamily", "\"comic\""),
             ("reader.fontSize", "\"eighteen\""),
             ("reader.lineHeight", "\"loose\""),
@@ -626,6 +648,65 @@ mod tests {
             ).unwrap();
         }
         assert_eq!(library.settings().unwrap(), Settings::default());
+        library.close().unwrap();
+    }
+
+    #[test]
+    fn large_density_and_button_labels_use_their_wire_names() {
+        let (_root, library) = fresh();
+        let settings = Settings {
+            appearance: AppearanceSettings {
+                density: Density::Large,
+                button_labels: ButtonLabels::Hide,
+                ..AppearanceSettings::default()
+            },
+            ..Settings::default()
+        };
+        library.set_settings(&settings).unwrap();
+        let stored = |key: &str| -> String {
+            library
+                .conn()
+                .query_row(
+                    "SELECT value FROM setting WHERE key = ?1",
+                    params![key],
+                    |r| r.get(0),
+                )
+                .unwrap()
+        };
+        assert_eq!(stored("appearance.density"), "\"large\"");
+        assert_eq!(stored("appearance.buttonLabels"), "\"hide\"");
+        let json = serde_json::to_value(&settings.appearance).unwrap();
+        assert_eq!(json["buttonLabels"], "hide");
+        assert_eq!(json["density"], "large");
+        // The UI of an older build sends no buttonLabels; that reads as the default.
+        let old: AppearanceSettings =
+            serde_json::from_str(r#"{"theme":"dark","density":"compact"}"#).unwrap();
+        assert_eq!(old.button_labels, ButtonLabels::Show);
+        library.close().unwrap();
+    }
+
+    #[test]
+    fn a_library_from_before_button_labels_loads_the_defaults() {
+        let (_root, library) = fresh();
+        // Only the keys an older app wrote; no appearance.buttonLabels.
+        for (key, value) in [
+            ("appearance.theme", "\"dark\""),
+            ("appearance.density", "\"compact\""),
+            ("appearance.unreadCounts", "\"hide\""),
+        ] {
+            library
+                .conn()
+                .execute(
+                    "INSERT INTO setting (key, value) VALUES (?1, ?2)",
+                    params![key, value],
+                )
+                .unwrap();
+        }
+        let s = library.settings().unwrap();
+        assert_eq!(s.appearance.button_labels, ButtonLabels::Show);
+        assert_eq!(s.appearance.density, Density::Compact);
+        assert_eq!(s.appearance.theme, Theme::Dark);
+        assert!(!library.has_setting("appearance.buttonLabels").unwrap());
         library.close().unwrap();
     }
 
@@ -653,8 +734,9 @@ mod tests {
         let settings = Settings {
             appearance: AppearanceSettings {
                 theme: Theme::Dark,
-                density: Density::Compact,
+                density: Density::Large,
                 unread_counts: UnreadCounts::Hide,
+                button_labels: ButtonLabels::Hide,
             },
             reader: ReaderSettings {
                 font_size: 22,

@@ -33,7 +33,7 @@ pub use library::{Library, OpenOptions, Status};
 pub use lock::LockInfo;
 pub use manifest::Manifest;
 pub use settings::{
-    AppearanceSettings, Density, Layout, Layouts, ReaderFontFamily, ReaderSettings,
+    AppearanceSettings, ButtonLabels, Density, Layout, Layouts, ReaderFontFamily, ReaderSettings,
     RefreshSettings, Settings, Theme, UnreadCounts,
 };
 pub use update::UpdateStatus;
