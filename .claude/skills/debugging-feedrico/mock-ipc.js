@@ -41,7 +41,7 @@ const handlers = {
   layouts: () => ({ default: 'list', views: {} }),
   set_layout: () => null,
   settings: () => ({
-    appearance: { theme: 'system', density: 'comfortable', unreadCounts: 'show' },
+    appearance: { theme: 'system', density: 'comfortable', unreadCounts: 'show', buttonLabels: 'show' },
     reader: { fontFamily: 'serif', fontSize: 18, measure: 66, lineHeight: 1.65 },
     refresh: { intervalMinutes: 30 },
     imageCacheCapBytes: 1024 ** 3, pruneReadDays: 90, pruneUnreadDays: 365,

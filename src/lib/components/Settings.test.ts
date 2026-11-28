@@ -105,6 +105,7 @@ beforeEach(() => {
   localStorage.clear();
   delete document.documentElement.dataset.theme;
   delete document.documentElement.dataset.density;
+  delete document.documentElement.dataset.buttonLabels;
   document.documentElement.removeAttribute('style');
   app.phase = 'ready';
   app.library = { path: '/lib', name: 'Lib', formatVersion: 3, feedCount: 1, portable: false };
@@ -195,6 +196,32 @@ describe('Settings dialog writes through to the Library', () => {
     flushSync();
     expect(lastSetSettings?.appearance.density).toBe('compact');
     expect(document.documentElement.dataset.density).toBe('compact');
+  });
+
+  it('offers Large density and saves it onto data-density', async () => {
+    await mountApp();
+    await openViaShortcut();
+    const labels = [...dialog()!.querySelectorAll('[aria-label="Density"] label')].map((l) => l.textContent?.trim());
+    expect(labels).toEqual(['Compact', 'Comfortable', 'Large']);
+    dialog()!.querySelector<HTMLInputElement>('[aria-label="Density"] input[value="large"]')!.click();
+    await settle();
+    flushSync();
+    expect(lastSetSettings?.appearance.density).toBe('large');
+    expect(document.documentElement.dataset.density).toBe('large');
+  });
+
+  it('button labels default to shown and can be set to icons only', async () => {
+    await mountApp();
+    app.applySettings();
+    expect(document.documentElement.dataset.buttonLabels).toBe('show');
+    await openViaShortcut();
+    const group = dialog()!.querySelector('[aria-label="Button labels"]')!;
+    expect([...group.querySelectorAll('label')].map((l) => l.textContent?.trim())).toEqual(['With labels', 'Icons only']);
+    group.querySelector<HTMLInputElement>('input[value="hide"]')!.click();
+    await settle();
+    flushSync();
+    expect(lastSetSettings?.appearance.buttonLabels).toBe('hide');
+    expect(document.documentElement.getAttribute('data-button-labels')).toBe('hide');
   });
 
   it('hiding unread counts swaps numbers for dots and tells screen readers', async () => {

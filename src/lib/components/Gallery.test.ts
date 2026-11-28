@@ -38,6 +38,6 @@ describe('dev Gallery', () => {
     expect(document.documentElement.dataset.density).toBe('comfortable');
     const [theme, density] = [...document.querySelectorAll<HTMLSelectElement>('main.gallery select')];
     expect([...theme!.options].map((o) => o.value)).toEqual(['system', 'light', 'dark']);
-    expect([...density!.options].map((o) => o.value)).toEqual(['comfortable', 'compact']);
+    expect([...density!.options].map((o) => o.value)).toEqual(['comfortable', 'compact', 'large']);
   });
 });
