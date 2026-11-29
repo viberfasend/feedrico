@@ -1,6 +1,6 @@
 [package]
 name = "feedrico"
-version = "0.5.1"
+version = "0.5.2"
 description = "Feedrico: a fast, local-only desktop RSS reader"
 edition.workspace = true
 license.workspace = true
