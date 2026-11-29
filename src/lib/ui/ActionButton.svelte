@@ -99,6 +99,10 @@
 <style>
   .action {
     display: inline-flex;
+    /* Never squeezed below its content: a bar drops labels by its width stages instead. Without
+       this, min-inline-size (which replaces the auto minimum) let a flex bar eat the padding and
+       push the label into the next button. */
+    flex-shrink: 0;
     align-items: center;
     justify-content: center;
     gap: var(--action-inner-gap);
