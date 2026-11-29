@@ -161,7 +161,18 @@ describe('ArticleList header', () => {
     app.total = 329;
     await renderList();
     expect(h1()).toBe('All Unread');
-    expect(header().querySelector('.total')?.textContent).toBe('329');
+    expect(header().querySelector('.total')?.textContent).toBe('329 Articles');
+  });
+
+  it('puts the count in a caption under the title, apart from the View actions', async () => {
+    app.total = 1;
+    await renderList();
+    const total = header().querySelector('.total')!;
+    expect(total.textContent).toBe('1 Article');
+    // A sibling of the title inside the heading block, never a neighbour of the toolbar.
+    expect(total.closest('.heading')).not.toBeNull();
+    expect(total.closest('.caption')).not.toBeNull();
+    expect(total.closest('[role="toolbar"]')).toBeNull();
   });
 
   it('names a Feed View after the Feed, and a search after the query', async () => {

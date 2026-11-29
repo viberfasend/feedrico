@@ -154,14 +154,20 @@
       <div class="row-inner">
       <div class="heading">
         <h1 title={title}>{title}</h1>
-        {#if !app.hideCounts}<span class="total">{app.total.toLocaleString()}</span>{/if}
-        {#if dateRange}
-          <button
-            class="dates"
-            title="Remove the date range"
-            aria-label={`Only Articles ${dateRange}. Remove the date range`}
-            onclick={() => void app.clearSearchDates()}
-          ><span class="scope-name" title={dateRange}>{dateRange.replace(/^from /, '')}</span><Icon name="close" size={12} /></button>
+        <!-- The count is the title's caption, on its own line: it never sits beside the View
+             actions, and it never takes width from the title. -->
+        {#if !app.hideCounts || dateRange}
+          <div class="caption">
+            {#if !app.hideCounts}<span class="total">{app.total.toLocaleString()} Article{app.total === 1 ? '' : 's'}</span>{/if}
+            {#if dateRange}
+              <button
+                class="dates"
+                title="Remove the date range"
+                aria-label={`Only Articles ${dateRange}. Remove the date range`}
+                onclick={() => void app.clearSearchDates()}
+              ><span class="scope-name" title={dateRange}>{dateRange.replace(/^from /, '')}</span><Icon name="close" size={12} /></button>
+            {/if}
+          </div>
         {/if}
       </div>
       <!-- The bar is the container, so its width (what is left of the row once the heading has
@@ -444,18 +450,19 @@
   .row-inner {
     display: flex;
     align-items: center;
-    gap: var(--space-inline-sm);
+    gap: var(--space-inline-lg);
   }
   .row-inner > :global(*) {
     font-size: var(--font-size-body);
   }
   .heading {
     display: flex;
-    /* The heading gives way first (two lines, then an ellipsis; full text in the title). */
-    flex: 0 20 auto;
+    flex-direction: column;
+    /* The title block takes the free width, so the actions end where the search field ends, and
+       it gives way first (two lines, then an ellipsis; full text in the title attribute). */
+    flex: 1 20 auto;
     min-inline-size: 5rem;
-    align-items: baseline;
-    gap: var(--space-stack-2xs) var(--space-inline-sm);
+    gap: var(--space-stack-2xs);
   }
   h1 {
     min-width: 0;
@@ -472,20 +479,29 @@
     overflow: hidden;
     overflow-wrap: break-word;
   }
+  .caption {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: var(--space-stack-2xs) var(--space-inline-sm);
+    min-inline-size: 0;
+  }
   .total {
     flex: none;
     color: var(--color-text-muted);
     font-size: var(--font-size-small);
     font-variant-numeric: tabular-nums;
   }
-  /* The bar is a size container (zero intrinsic width), so it takes the width it needs by basis
-     and shrinks only after the heading is at its minimum. Each basis and stage is the widest
-     measured content (Compact, the longest Layout name); each basis is its stage plus 0.25em, so
-     the bar can give a little to the heading before a label drops. The List Layout (the only one
-     in a narrow column) shows "List"; the grid Layouts need room for "Magazine". */
+  /* The bar is a size container (zero intrinsic width), so its width is set here and it never
+     shrinks: a long title wraps or ellipsizes instead of costing an action its label. The width
+     steps up with the row; below the wrap point the bar takes its own line. Each width and stage
+     is the widest measured content (Compact, the longest Layout name), each width its stage plus
+     0.25em. The List Layout (the only one in a narrow column) shows "List"; the grid Layouts need
+     room for "Magazine". */
   .row :global(.view-actions) {
-    flex: 0 1 10em;
-    justify-content: flex-end;
+    flex: 0 0 10em;
+    /* `safe`: if the actions ever outgrow the bar they spill to the end, not onto the title. */
+    justify-content: safe flex-end;
     min-inline-size: calc(var(--action-size) * 3.3);
   }
   .row.grid :global(.view-actions) {
@@ -501,7 +517,8 @@
       flex-basis: 18.75em;
     }
   }
-  /* Too narrow to share: the heading keeps a whole line, the actions get the next one. */
+  /* Too narrow to share (bar + gap + the heading's 5rem): the heading keeps a whole line, the
+     actions get the next one. */
   @container list-row (width < 16em) {
     .row-inner {
       flex-wrap: wrap;
@@ -510,6 +527,17 @@
       flex-basis: 100%;
     }
     .row :global(.view-actions) {
+      flex-basis: 100%;
+    }
+  }
+  @container list-row (width < 18.75em) {
+    .row.grid .row-inner {
+      flex-wrap: wrap;
+    }
+    .row.grid .heading {
+      flex-basis: 100%;
+    }
+    .row.grid :global(.view-actions) {
       flex-basis: 100%;
     }
   }
