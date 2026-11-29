@@ -225,7 +225,7 @@ describe('Settings dialog writes through to the Library', () => {
     };
     app.total = 7;
     flushSync();
-    expect(document.querySelector('#pane-list .total')?.textContent).toBe('7');
+    expect(document.querySelector('#pane-list .total')?.textContent).toBe('7 Articles');
     await app.updateSettings({ ...defaultSettings(), appearance: { theme: 'system', density: 'comfortable', unreadCounts: 'hide' } });
     flushSync();
     expect(document.documentElement.dataset.unreadCounts).toBe('hide');

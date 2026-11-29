@@ -28,7 +28,7 @@ function stage(css: string, selector: string): number {
 function basis(css: string, selector: string, query: string): number {
   const scope = query ? css.slice(css.indexOf(`@container list-row (${query})`)) : css;
   const body = rule(scope, selector);
-  const m = /flex(?:-basis)?: (?:0 1 )?([\d.]+)em/.exec(body);
+  const m = /flex(?:-basis)?: (?:0 [01] )?([\d.]+)em/.exec(body);
   return m ? Number(m[1]) : Number.NaN;
 }
 
@@ -73,5 +73,27 @@ describe('action spacing', () => {
     const css = style(readerToolbarSource);
     expect(css).not.toMatch(/\.column :global\(\.action:not\(\[data-label-mode='never'\]\)\) \{/);
     expect(css).toMatch(/:not\(:has\(\.action-chevron\)\)/);
+  });
+});
+
+describe('list heading layout', () => {
+  const css = style(articleListSource);
+
+  it('stacks the title over its count caption and lets the block take the free width', () => {
+    const heading = rule(css, '  .heading');
+    expect(heading).toMatch(/flex-direction: column;/);
+    expect(heading).toMatch(/flex: 1 20 auto;/);
+  });
+
+  it('keeps at least 16 px between the heading and the View actions', () => {
+    expect(rule(css, '  .row-inner')).toMatch(/gap: var\(--space-inline-lg\);/);
+  });
+
+  it('never shrinks the View actions bar: a long title wraps instead of costing a label', () => {
+    expect(rule(css, '  .row :global(.view-actions)')).toMatch(/flex: 0 0 [\d.]+em;/);
+  });
+
+  it('lets an overflowing bar spill to the end, never back onto the title', () => {
+    expect(rule(css, '  .row :global(.view-actions)')).toMatch(/justify-content: safe flex-end;/);
   });
 });
