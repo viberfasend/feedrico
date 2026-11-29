@@ -13,7 +13,9 @@ import StyleDictionary from 'style-dictionary';
 import { fileHeader, formattedVariables } from 'style-dictionary/utils';
 import { checkPair } from './contrast.mjs';
 
-const OUT = 'src/lib/tokens/generated/';
+// TOKENS_OUT (with a trailing slash) builds elsewhere: the token test uses it so it never rewrites
+// the files other tests and the dev server are reading.
+const OUT = process.env.TOKENS_OUT ?? 'src/lib/tokens/generated/';
 const PRIMITIVES = ['tokens/primitive/**/*.json'];
 
 StyleDictionary.registerFormat({
