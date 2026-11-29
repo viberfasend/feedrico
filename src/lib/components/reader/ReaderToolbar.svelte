@@ -177,7 +177,8 @@
     .column :global(.action-label) {
       display: none;
     }
-    .column :global(.action:not([data-label-mode='never'])) {
+    /* A menu trigger keeps its chevron, so it is wider than a square: it keeps its padding. */
+    .column :global(.action:not([data-label-mode='never']):not(:has(.action-chevron))) {
       padding-inline: 0;
       inline-size: var(--action-size);
     }

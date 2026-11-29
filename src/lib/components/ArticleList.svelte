@@ -150,7 +150,7 @@
   tabindex="-1"
 >
   <header class="header">
-    <div class="row">
+    <div class="row" class:grid={app.isGrid}>
       <div class="row-inner">
       <div class="heading">
         <h1 title={title}>{title}</h1>
@@ -166,8 +166,8 @@
       </div>
       <!-- The bar is the container, so its width (what is left of the row once the heading has
            shrunk) decides which labels show. em = the bar unit, so the breakpoints hold in every
-           Density. Stages: all labels >= 14.8em, Mark all read's label drops below, all labels
-           drop below 10em. Nothing is ever hidden or clipped. -->
+           Density. Stages: all labels, then Mark all read's label drops, then every label drops
+           (breakpoints in the styles below). Nothing is ever hidden, clipped or squeezed. -->
       <ActionBar label="View actions" inset={false} class="view-actions">
         <Menu
           items={viewItems}
@@ -479,15 +479,26 @@
     font-variant-numeric: tabular-nums;
   }
   /* The bar is a size container (zero intrinsic width), so it takes the width it needs by basis
-     and shrinks only after the heading is at its minimum. */
+     and shrinks only after the heading is at its minimum. Each basis and stage is the widest
+     measured content (Compact, the longest Layout name); each basis is its stage plus 0.25em, so
+     the bar can give a little to the heading before a label drops. The List Layout (the only one
+     in a narrow column) shows "List"; the grid Layouts need room for "Magazine". */
   .row :global(.view-actions) {
-    flex: 0 1 9.8em;
+    flex: 0 1 10em;
     justify-content: flex-end;
     min-inline-size: calc(var(--action-size) * 3.3);
   }
+  .row.grid :global(.view-actions) {
+    flex-basis: 12.75em;
+  }
   @container list-row (width >= 28em) {
     .row :global(.view-actions) {
-      flex-basis: 14.8em;
+      flex-basis: 16em;
+    }
+  }
+  @container list-row (width >= 30em) {
+    .row.grid :global(.view-actions) {
+      flex-basis: 18.75em;
     }
   }
   /* Too narrow to share: the heading keeps a whole line, the actions get the next one. */
@@ -504,13 +515,23 @@
   }
   /* Stage 2: Mark all read's label goes first; stage 3: every label goes. Tune against the
      worst case (Magazine, Large) by measuring; raise a breakpoint, never shrink a target. */
-  @container action-bar (width < 14em) {
+  @container action-bar (width < 15.75em) {
     .row :global(.action[data-priority='2'] .action-label) {
       display: none;
     }
   }
-  @container action-bar (width < 9.5em) {
+  @container action-bar (width < 18.5em) {
+    .row.grid :global(.action[data-priority='2'] .action-label) {
+      display: none;
+    }
+  }
+  @container action-bar (width < 9.75em) {
     .row :global(.action .action-label) {
+      display: none;
+    }
+  }
+  @container action-bar (width < 12.5em) {
+    .row.grid :global(.action .action-label) {
       display: none;
     }
   }
