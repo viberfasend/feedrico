@@ -3,23 +3,36 @@
 // accessor maps every token to its CSS variable, and the WCAG 2.2 AA contrast gate passes.
 // Runs the real script in a child process so a contrast failure exits non-zero there instead
 // of killing the test runner.
+//
+// The build writes into a temp folder (TOKENS_OUT): other test files read the shared
+// src/lib/tokens/generated/ in parallel workers, and a rebuild there made them read a
+// half-written file now and then ("--font-line-height-ui not found" in CI).
 import { execFileSync } from 'node:child_process';
-import { readFileSync } from 'node:fs';
-import { describe, expect, it } from 'vitest';
+import { mkdtempSync, readFileSync, rmSync, statSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
+import { afterAll, describe, expect, it } from 'vitest';
 
 const root = new URL('../', import.meta.url).pathname;
-const generated = (file) => readFileSync(new URL(`../src/lib/tokens/generated/${file}`, import.meta.url), 'utf8');
+const out = mkdtempSync(join(tmpdir(), 'feedrico-tokens-'));
+const shared = join(root, 'src/lib/tokens/generated/base.css');
+const generated = (file) => readFileSync(join(out, file), 'utf8');
+afterAll(() => rmSync(out, { recursive: true, force: true }));
 
 describe('build-tokens.mjs', () => {
   it(
     'builds all token outputs and passes the contrast check',
     () => {
-      const out = execFileSync('node', ['scripts/build-tokens.mjs'], {
+      const sharedBefore = statSync(shared).mtimeMs;
+      const log = execFileSync('node', ['scripts/build-tokens.mjs'], {
         cwd: root,
         encoding: 'utf8',
         timeout: 120_000,
+        env: { ...process.env, TOKENS_OUT: `${out}/` },
       });
-      expect(out).toMatch(/Tokens built; \d+ contrast pairs pass WCAG 2\.2 AA in light and dark\./);
+      // The files other tests read were left alone.
+      expect(statSync(shared).mtimeMs).toBe(sharedBefore);
+      expect(log).toMatch(/Tokens built; \d+ contrast pairs pass WCAG 2\.2 AA in light and dark\./);
 
       const base = generated('base.css');
       expect(base).toMatch(/:root \{/);
