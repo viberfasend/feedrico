@@ -454,7 +454,7 @@
     gap: 1px;
   }
   .group + .group {
-    margin-block-start: var(--space-stack-md);
+    margin-block-start: var(--space-stack-lg);
   }
   .row {
     display: flex;
