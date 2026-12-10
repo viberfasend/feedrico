@@ -40,7 +40,7 @@ jobs:
       fail-fast: false
       matrix:
         # Linux on Blacksmith (org runners, like primico); macOS and Windows on GitHub-hosted.
-        os: [blacksmith-4vcpu-ubuntu-2404, windows-latest, macos-latest]
+        os: [blacksmith-4vcpu-ubuntu-2404, windows-latest, blacksmith-6vcpu-macos-latest]
     runs-on: ${{ matrix.os }}
     steps:
       - uses: actions/checkout@v7
@@ -69,7 +69,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        os: [blacksmith-4vcpu-ubuntu-2404, windows-latest, macos-latest]
+        os: [blacksmith-4vcpu-ubuntu-2404, windows-latest, blacksmith-6vcpu-macos-latest]
     runs-on: ${{ matrix.os }}
     steps:
       - uses: actions/checkout@v7
