@@ -1,6 +1,9 @@
 //! Article tasks through the runner: a fake CLI proves the Article reaches the CLI on stdin only,
-//! framed as data. One `#[ignore]` test runs a real Claude Code (haiku) by hand:
-//! `cargo test -p feedrico-core --test assistant_article -- --ignored --nocapture`.
+//! framed as data. Three `#[ignore]` tests run a real CLI by hand, because they use the user's plan,
+//! each with `cargo test -p feedrico-core --test assistant_article -- --ignored <filter> --nocapture`:
+//! - Claude Code, `haiku`: filter `real_claude`
+//! - Codex, its default model: filter `real_codex`
+//! - Mistral Vibe, its default model: filter `real_vibe`
 #![cfg(unix)]
 
 use std::os::unix::fs::PermissionsExt;
@@ -183,6 +186,78 @@ async fn real_claude_code_summarizes_and_explains_a_fixture_article() {
     for task in [summarize_task(&input), explain_task(&input)] {
         let mut task = task;
         task.model = Some("haiku".into());
+        let (text, _) = run(&found, &task, Cancel::new(), |_| {}).await.unwrap();
+        println!("---\n{text}\n---");
+        assert!(!text.trim().is_empty());
+    }
+}
+
+/// Manual: a real Codex run on a fixture Article. Needs `codex` on the PATH, signed in.
+#[tokio::test]
+#[ignore = "runs the real Codex CLI and uses the user's plan"]
+async fn real_codex_summarizes_and_explains_a_fixture_article() {
+    let which = std::process::Command::new("which")
+        .arg("codex")
+        .output()
+        .unwrap();
+    let path = PathBuf::from(String::from_utf8(which.stdout).unwrap().trim());
+    let found = FoundAssistant {
+        kind: AssistantKind::Codex,
+        path,
+        version: None,
+        sign_in: SignIn::Unknown,
+        models: Vec::new(),
+    };
+    let html = "<p>Die Stadt Freiburg hat am Dienstag beschlossen, bis 2030 alle städtischen \
+        Busse auf Elektroantrieb umzustellen. Der Gemeinderat stimmte mit 28 zu 14 Stimmen \
+        dafür. Die Umstellung kostet nach Schätzung der Verwaltung rund 120 Millionen Euro, von \
+        denen das Land Baden-Württemberg etwa ein Drittel übernimmt.</p><p>Kritiker warnen vor \
+        steigenden Ticketpreisen und verweisen auf die begrenzte Reichweite heutiger Batterien \
+        bei Fahrten in den Schwarzwald. Die Verwaltung entgegnet, dass neue Ladestationen an \
+        den Endhaltestellen die Reichweite ausgleichen sollen.</p><ul><li>Start: Linie 1 im \
+        Frühjahr 2027</li><li>Ziel: 90 Busse bis 2030</li><li>Förderung: etwa 40 Millionen \
+        Euro vom Land</li></ul><p>Eine Bürgerinitiative kündigte an, gegen den Beschluss ein \
+        Bürgerbegehren zu starten, sollte der Fahrpreis um mehr als fünf Prozent steigen. Der \
+        Oberbürgermeister sagte, die Stadt wolle die Preise stabil halten und prüfe weitere \
+        Fördermittel des Bundes. Bis zum Sommer soll ein detaillierter Zeitplan vorliegen.</p>";
+    let input = ArticleInput::from_article(&article(html));
+    for task in [summarize_task(&input), explain_task(&input)] {
+        let (text, _) = run(&found, &task, Cancel::new(), |_| {}).await.unwrap();
+        println!("---\n{text}\n---");
+        assert!(!text.trim().is_empty());
+    }
+}
+
+/// Manual: a real Mistral Vibe run on a fixture Article. Needs `vibe` on the PATH, signed in.
+#[tokio::test]
+#[ignore = "runs the real Mistral Vibe CLI and uses the user's plan"]
+async fn real_vibe_summarizes_and_explains_a_fixture_article() {
+    let which = std::process::Command::new("which")
+        .arg("vibe")
+        .output()
+        .unwrap();
+    let path = PathBuf::from(String::from_utf8(which.stdout).unwrap().trim());
+    let found = FoundAssistant {
+        kind: AssistantKind::MistralVibe,
+        path,
+        version: None,
+        sign_in: SignIn::Unknown,
+        models: Vec::new(),
+    };
+    let html = "<p>Die Stadt Freiburg hat am Dienstag beschlossen, bis 2030 alle städtischen \
+        Busse auf Elektroantrieb umzustellen. Der Gemeinderat stimmte mit 28 zu 14 Stimmen \
+        dafür. Die Umstellung kostet nach Schätzung der Verwaltung rund 120 Millionen Euro, von \
+        denen das Land Baden-Württemberg etwa ein Drittel übernimmt.</p><p>Kritiker warnen vor \
+        steigenden Ticketpreisen und verweisen auf die begrenzte Reichweite heutiger Batterien \
+        bei Fahrten in den Schwarzwald. Die Verwaltung entgegnet, dass neue Ladestationen an \
+        den Endhaltestellen die Reichweite ausgleichen sollen.</p><ul><li>Start: Linie 1 im \
+        Frühjahr 2027</li><li>Ziel: 90 Busse bis 2030</li><li>Förderung: etwa 40 Millionen \
+        Euro vom Land</li></ul><p>Eine Bürgerinitiative kündigte an, gegen den Beschluss ein \
+        Bürgerbegehren zu starten, sollte der Fahrpreis um mehr als fünf Prozent steigen. Der \
+        Oberbürgermeister sagte, die Stadt wolle die Preise stabil halten und prüfe weitere \
+        Fördermittel des Bundes. Bis zum Sommer soll ein detaillierter Zeitplan vorliegen.</p>";
+    let input = ArticleInput::from_article(&article(html));
+    for task in [summarize_task(&input), explain_task(&input)] {
         let (text, _) = run(&found, &task, Cancel::new(), |_| {}).await.unwrap();
         println!("---\n{text}\n---");
         assert!(!text.trim().is_empty());
