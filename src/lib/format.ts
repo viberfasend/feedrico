@@ -1,26 +1,46 @@
-const time = new Intl.DateTimeFormat(undefined, { hour: '2-digit', minute: '2-digit' });
-const dayMonth = new Intl.DateTimeFormat(undefined, { day: 'numeric', month: 'short' });
-const full = new Intl.DateTimeFormat(undefined, { dateStyle: 'full', timeStyle: 'short' });
-const withYear = new Intl.DateTimeFormat(undefined, {
+/** The UI is English-only for now; the future UI translation changes this one place. */
+export const UI_LOCALE = 'en-GB';
+type HourCycle = 'h12' | 'h23';
+/** The OS's 12/24-hour preference, read once. */
+const osCycle = new Intl.DateTimeFormat(undefined, { hour: 'numeric' }).resolvedOptions().hourCycle;
+const osHourCycle: HourCycle = osCycle === 'h12' || osCycle === 'h11' ? 'h12' : 'h23';
+
+const TIME: Intl.DateTimeFormatOptions = { hour: '2-digit', minute: '2-digit' };
+const FULL: Intl.DateTimeFormatOptions = { dateStyle: 'full', timeStyle: 'short' };
+
+// Module level for the OS hour cycle: list rows call shortDate thousands of times.
+const time = new Intl.DateTimeFormat(UI_LOCALE, { ...TIME, hourCycle: osHourCycle });
+const dayMonth = new Intl.DateTimeFormat(UI_LOCALE, { day: 'numeric', month: 'short' });
+const full = new Intl.DateTimeFormat(UI_LOCALE, { ...FULL, hourCycle: osHourCycle });
+const withYear = new Intl.DateTimeFormat(UI_LOCALE, {
   day: 'numeric',
   month: 'short',
   year: 'numeric',
 });
 
+/** Only a caller asking for another hour cycle pays for another formatter. */
+function atCycle(
+  options: Intl.DateTimeFormatOptions,
+  cycle: HourCycle,
+  base: Intl.DateTimeFormat,
+): Intl.DateTimeFormat {
+  return cycle === osHourCycle ? base : new Intl.DateTimeFormat(UI_LOCALE, { ...options, hourCycle: cycle });
+}
+
 /** Compact Article Date for list rows: "14:05", "Yesterday", "7 Nov", "7 Nov 2024". */
-export function shortDate(unixSeconds: number, now = new Date()): string {
+export function shortDate(unixSeconds: number, now = new Date(), hourCycle = osHourCycle): string {
   const date = new Date(unixSeconds * 1000);
   const startOfToday = new Date(now);
   startOfToday.setHours(0, 0, 0, 0);
   const dayMs = 86_400_000;
-  if (date >= startOfToday) return time.format(date);
+  if (date >= startOfToday) return atCycle(TIME, hourCycle, time).format(date);
   if (date.getTime() >= startOfToday.getTime() - dayMs) return 'Yesterday';
   if (date.getFullYear() === now.getFullYear()) return dayMonth.format(date);
   return withYear.format(date);
 }
 
-export function longDate(unixSeconds: number): string {
-  return full.format(new Date(unixSeconds * 1000));
+export function longDate(unixSeconds: number, hourCycle = osHourCycle): string {
+  return atCycle(FULL, hourCycle, full).format(new Date(unixSeconds * 1000));
 }
 
 export function hostOf(url: string | null | undefined): string {
