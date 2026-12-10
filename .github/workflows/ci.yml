@@ -4,6 +4,11 @@ name: CI
 # Re-running it there doubled the billed Blacksmith minutes. Run by hand on main if needed.
 on:
   pull_request:
+    # Only activities that change a PR's code: paths-ignore matches the PR's whole
+    # changed-file list, so labels, description edits or review requests would
+    # otherwise rerun the billed jobs and cancel-in-progress would kill in-flight
+    # runs for a diff that never changed.
+    types: [opened, synchronize, reopened]
     paths-ignore: ['**/*.md', 'docs/**', 'brand/**', 'LICENSE']
   workflow_dispatch:
 
