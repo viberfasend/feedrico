@@ -51,7 +51,6 @@
   .row {
     height: 100%;
     padding: var(--article-list-row-padding-block) var(--article-list-row-padding-inline);
-    border-block-end: 1px solid var(--color-border-subtle);
     display: grid;
     grid-template-rows: auto auto 1fr;
     gap: var(--space-stack-2xs);
