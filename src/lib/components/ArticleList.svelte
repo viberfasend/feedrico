@@ -378,7 +378,6 @@
     min-height: 0;
     height: 100%;
     background: var(--color-surface-base);
-    border-inline-end: 1px solid var(--color-border-subtle);
   }
   /* With an Assistant panel above the list (#120/#121), the list gets the remaining row. */
   .list.has-panel {
