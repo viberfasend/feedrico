@@ -38,9 +38,13 @@
   </div>
   <h1 bind:this={heading}>{article.title || 'Untitled'}</h1>
   <p class="byline">
-    {#if article.author}<span class="author">{article.author}</span>{/if}
-    <time datetime={new Date(article.articleDate * 1000).toISOString()}>{longDate(article.articleDate)}</time>
-    {#if minutes !== null && minutes > 1}<span>{minutes} min read</span>{/if}
+    {#if article.author}<span class="item author">{article.author}<span class="sep" aria-hidden="true"> ·</span></span>{/if}
+    <time
+      class="item"
+      datetime={new Date(article.articleDate * 1000).toISOString()}
+      >{longDate(article.articleDate)}{#if minutes !== null && minutes > 1}<span class="sep" aria-hidden="true"> ·</span>{/if}</time
+    >
+    {#if minutes !== null && minutes > 1}<span class="item">{minutes} min read</span>{/if}
   </p>
 </header>
 
@@ -93,9 +97,11 @@
     color: var(--color-text-muted);
     font-size: var(--font-size-small);
   }
-  .byline > :not(:first-child)::before {
-    content: '·';
-    margin-inline-end: var(--space-inline-xs);
+  .item {
+    white-space: nowrap;
+  }
+  .sep {
+    margin-inline-start: var(--space-inline-xs);
   }
   .author {
     color: var(--color-text-default);
