@@ -37,7 +37,7 @@ webview libraries, unlike the Tauri shell. That also keeps the PR job on cheap r
 
 | Workflow | Trigger | Runners | What it does |
 |---|---|---|---|
-| `ci.yml` | `pull_request`, `workflow_dispatch` | Blacksmith (billed) for Linux; GitHub-hosted for Windows/macOS | `npm run check`, `npm test`, `npm run build`; `cargo fmt/clippy/test`; Tauri build on 3 OSes |
+| `ci.yml` | `pull_request`, `workflow_dispatch` | Blacksmith (billed) for Linux and macOS; GitHub-hosted for Windows | `npm run check`, `npm test`, `npm run build`; `cargo fmt/clippy/test`; Tauri build on 3 OSes |
 | `commits.yml` | `pull_request` + `push` to main | GitHub-hosted | commitlint on the PR's commits |
 | `review.yml` | `pull_request`, `workflow_dispatch` | GitHub-hosted | see below |
 | `codeql.yml` | `pull_request`, `workflow_dispatch` | GitHub-hosted | CodeQL for JavaScript/TypeScript and Rust, uploads to code scanning |
@@ -66,7 +66,7 @@ webview libraries, unlike the Tauri shell. That also keeps the PR job on cheap r
 
 ## Why everything new is GitHub-hosted and PR-only
 
-Linux CI runs on billed Blacksmith runners, so the rule is: **CI runs on pull requests
+Linux and macOS CI run on billed Blacksmith runners, so the rule is: **CI runs on pull requests
 only, never again on `main` pushes** (GitHub merges by rebase, so a push to main is the PR
 that just passed — re-running would double the billed minutes). `review.yml` and
 `codeql.yml` therefore have no `push` trigger at all, and every job in them runs on
