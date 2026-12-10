@@ -406,7 +406,6 @@
     min-height: 0;
     height: 100%;
     background: var(--color-surface-sunken);
-    border-inline-end: 1px solid var(--color-border-subtle);
   }
   .brand {
     display: flex;
