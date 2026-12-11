@@ -1,6 +1,6 @@
 [package]
 name = "feedrico-core"
-version = "0.5.2"
+version = "0.6.0"
 description = "Feedrico domain logic: the portable Library, Feeds, Articles. No UI or Tauri dependency."
 edition.workspace = true
 license.workspace = true
