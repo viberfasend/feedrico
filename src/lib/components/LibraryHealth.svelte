@@ -64,7 +64,11 @@
   // Action state
   const retrying = new SvelteSet<number>();
   let status = $state('');
+  // Unsubscribing Feeds (top) and removing empty Folders (bottom) are two different actions with
+  // their own confirmations: Folder removal touches no Feeds, so it must never reuse the
+  // unsubscribe confirmation (#155).
   let confirm = $state<{ ids: number[]; name: string } | null>(null);
+  let folderConfirm = $state(false);
 
   const feedsLabel = (n: number) => (n === 1 ? '1 Feed' : `${n} Feeds`);
   const foldersLabel = (n: number) => (n === 1 ? '1 Folder' : `${n} Folders`);
@@ -101,20 +105,33 @@
     }
   }
 
+  /** Removes all empty Folders. No Feeds are touched; the toast's Undo restores the Folders. */
   async function removeEmptyFolders() {
     try {
       const removed = await app.removeEmptyFolders();
+      if (removed.length === 0) {
+        status = 'There are no empty Folders to remove';
+        return;
+      }
+      const removedIds = new Set(removed.map((r) => r.id));
+      emptyFolders = emptyFolders.filter((f) => !removedIds.has(f.id));
       status = `Removed ${removed.length} empty ${removed.length === 1 ? 'Folder' : 'Folders'}`;
-      emptyFolders = emptyFolders.filter((f) => !removed.includes(f.id));
-      app.notify(`Removed ${removed.length} empty Folders`, {
+      app.notify(`Removed ${removed.length} empty ${removed.length === 1 ? 'Folder' : 'Folders'}`, {
         label: 'Undo',
         run: async () => {
-          await loadHealth();
+          await app.undoRemoveEmptyFolders(removed);
+          emptyFolders = await app.emptyFolders();
+          status = `Restored ${removed.length} empty ${removed.length === 1 ? 'Folder' : 'Folders'}`;
         },
       });
     } catch (e) {
       app.notify(`Failed to remove empty Folders: ${e}`);
     }
+  }
+
+  async function removeEmptyFoldersConfirmed() {
+    folderConfirm = false;
+    await removeEmptyFolders();
   }
 
   // Nothing left to show: close
@@ -127,8 +144,9 @@
 
   // Cancel takes focus when a confirmation appears
   let confirmBox = $state<HTMLDivElement>();
+  let folderConfirmBox = $state<HTMLDivElement>();
   $effect(() => {
-    confirmBox?.querySelector<HTMLButtonElement>('button')?.focus();
+    (confirmBox ?? folderConfirmBox)?.querySelector<HTMLButtonElement>('button')?.focus();
   });
 </script>
 
@@ -238,10 +256,28 @@
         </Button>
       </div>
     </div>
+  {:else if folderConfirm}
+    <div
+      class="confirm"
+      role="group"
+      aria-label="Confirm removing empty Folders"
+      bind:this={folderConfirmBox}
+    >
+      <p>
+        Remove {foldersLabel(emptyFolders.length)}? No Feeds are unsubscribed and no Articles are
+        deleted — only the empty Folders are removed. You can undo this.
+      </p>
+      <div class="actions">
+        <Button onclick={() => (folderConfirm = false)}>Cancel</Button>
+        <Button variant="primary" onclick={() => void removeEmptyFoldersConfirmed()}>
+          Remove {foldersLabel(emptyFolders.length)}
+        </Button>
+      </div>
+    </div>
   {:else}
     <div class="actions">
       {#if emptyFolders.length > 0}
-        <Button variant="ghost" onclick={() => (confirm = { ids: emptyFolders.map((f) => f.id), name: foldersLabel(emptyFolders.length) })}
+        <Button variant="ghost" onclick={() => (folderConfirm = true)}
           >Remove All Empty Folders…</Button
         >
       {/if}

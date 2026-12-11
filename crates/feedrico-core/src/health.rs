@@ -4,7 +4,7 @@
 //! This module provides queries to find stale Feeds and empty Folders for the Library Health
 //! dialog (issue #153).
 
-use serde::Serialize;
+use serde::{Deserialize, Serialize};
 
 use crate::{Library, Result};
 
@@ -42,6 +42,15 @@ pub struct FeedHealth {
 pub struct EmptyFolder {
     pub id: i64,
     pub name: String,
+}
+
+/// A Folder that `remove_empty_folders` removed, so `restore_folders` can undo it exactly.
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct RemovedFolder {
+    pub id: i64,
+    pub name: String,
+    pub position: i64,
 }
 
 /// Staleness check result for a Feed.
@@ -171,22 +180,41 @@ impl Library {
             .collect::<rusqlite::Result<_>>()?)
     }
 
-    /// Remove empty Folders in one transaction. Returns the ids of removed Folders.
-    /// This is undoable: the Folders can be recreated with the same names, and no Feeds are touched.
-    pub fn remove_empty_folders(&self) -> Result<Vec<i64>> {
+    /// Remove empty Folders in one transaction. Returns what was removed, so
+    /// `restore_folders` can undo it exactly (no Feeds are touched; empty Folders have none).
+    pub fn remove_empty_folders(&self) -> Result<Vec<RemovedFolder>> {
         let tx = self.conn().unchecked_transaction()?;
-        let removed: Vec<i64> = tx
+        let removed: Vec<RemovedFolder> = tx
             .prepare(
-                "SELECT id FROM folder
+                "SELECT id, name, position FROM folder
                  WHERE NOT EXISTS (SELECT 1 FROM feed WHERE folder_id = folder.id)",
             )?
-            .query_map([], |r| r.get(0))?
+            .query_map([], |r| {
+                Ok(RemovedFolder {
+                    id: r.get(0)?,
+                    name: r.get(1)?,
+                    position: r.get(2)?,
+                })
+            })?
             .collect::<rusqlite::Result<_>>()?;
-        for id in &removed {
-            tx.execute("DELETE FROM folder WHERE id = ?1", [id])?;
+        for folder in &removed {
+            tx.execute("DELETE FROM folder WHERE id = ?1", [folder.id])?;
         }
         tx.commit()?;
         Ok(removed)
+    }
+
+    /// Undo for `remove_empty_folders`: restores the removed Folders with their names and
+    /// positions. Folders are re-inserted by id; `OR IGNORE` keeps it safe if the id was reused.
+    pub fn restore_folders(&self, removed: &[RemovedFolder]) -> Result<()> {
+        let conn = self.conn();
+        for folder in removed {
+            conn.execute(
+                "INSERT OR IGNORE INTO folder (id, name, position) VALUES (?1, ?2, ?3)",
+                rusqlite::params![folder.id, folder.name, folder.position],
+            )?;
+        }
+        Ok(())
     }
 
     /// Get all stale Feeds based on a threshold.
@@ -332,6 +360,8 @@ mod tests {
 
         let removed = library.remove_empty_folders().unwrap();
         assert_eq!(removed.len(), 1);
+        assert_eq!(removed[0].name, "Empty");
+        assert_eq!(removed[0].position, 10);
 
         // Tech and News should still exist
         let folders = library.empty_folders().unwrap();
@@ -341,6 +371,71 @@ mod tests {
         assert_eq!(sidebar.folders.len(), 2);
         assert!(sidebar.folders.iter().any(|f| f.name == "Tech"));
         assert!(sidebar.folders.iter().any(|f| f.name == "News"));
+    }
+
+    #[test]
+    fn undo_remove_empty_folders_restores_them_exactly() {
+        let root = tempfile::tempdir().unwrap();
+        let library = Library::create(&root.path().join(DIR_NAME)).unwrap();
+        library
+            .import_opml(&[opml_feed("https://a.example", Some("Tech"))])
+            .unwrap();
+        library
+            .conn()
+            .execute(
+                "INSERT INTO folder (name, position) VALUES ('Empty A', 10), ('Empty B', 20)",
+                [],
+            )
+            .unwrap();
+
+        let before = library.sidebar(0).unwrap();
+        let removed = library.remove_empty_folders().unwrap();
+        assert_eq!(removed.len(), 2);
+        assert_eq!(library.sidebar(0).unwrap().folders.len(), 1);
+
+        // Undo: the Folders come back with their names and positions, and no Feeds are touched.
+        library.restore_folders(&removed).unwrap();
+        let sidebar = library.sidebar(0).unwrap();
+        assert_eq!(sidebar.folders.len(), before.folders.len());
+        let empty_a = sidebar
+            .folders
+            .iter()
+            .find(|f| f.name == "Empty A")
+            .unwrap();
+        let empty_b = sidebar
+            .folders
+            .iter()
+            .find(|f| f.name == "Empty B")
+            .unwrap();
+        // Tech keeps its Feeds; the restored Folders are still empty.
+        assert_eq!(empty_a.feeds.len() + empty_b.feeds.len(), 0);
+
+        let empty = library.empty_folders().unwrap();
+        assert_eq!(empty.len(), 2);
+    }
+
+    #[test]
+    fn restore_folders_never_duplicates() {
+        let root = tempfile::tempdir().unwrap();
+        let library = Library::create(&root.path().join(DIR_NAME)).unwrap();
+        library
+            .import_opml(&[opml_feed("https://a.example", Some("Tech"))])
+            .unwrap();
+        library
+            .conn()
+            .execute(
+                "INSERT INTO folder (name, position) VALUES ('Empty', 10)",
+                [],
+            )
+            .unwrap();
+        let removed = library.remove_empty_folders().unwrap();
+
+        // A Folder with the same id appearing twice (double undo) restores only one row.
+        library.restore_folders(&removed).unwrap();
+        library.restore_folders(&removed).unwrap();
+        let empty = library.empty_folders().unwrap();
+        assert_eq!(empty.len(), 1);
+        assert_eq!(empty[0].name, "Empty");
     }
 
     #[test]

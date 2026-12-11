@@ -347,6 +347,13 @@ export interface EmptyFolder {
   name: string;
 }
 
+/** A Folder that removeEmptyFolders removed, so undoRemoveEmptyFolders can restore it exactly. */
+export interface RemovedFolder {
+  id: number;
+  name: string;
+  position: number;
+}
+
 /** Staleness check result for a Feed. */
 export type Staleness = 'zeroArticles' | 'stale' | 'fresh';
 
@@ -414,8 +421,10 @@ export const api = {
   feedHealth: () => invoke<FeedHealth[]>('feed_health'),
   /** Get all empty Folders. */
   emptyFolders: () => invoke<EmptyFolder[]>('empty_folders'),
-  /** Remove all empty Folders; returns the ids of removed Folders. */
-  removeEmptyFolders: () => invoke<number[]>('remove_empty_folders'),
+  /** Remove all empty Folders; returns what was removed, so undoRemoveEmptyFolders can undo it. */
+  removeEmptyFolders: () => invoke<RemovedFolder[]>('remove_empty_folders'),
+  /** Undo for removeEmptyFolders: restores the removed Folders with their names and positions. */
+  undoRemoveEmptyFolders: (removed: RemovedFolder[]) => invoke<void>('restore_folders', { removed }),
   exportOpml: (path: string) => invoke<void>('export_opml', { path }),
   exportLibrary: (path: string) => invoke<void>('export_library', { path }),
   onExportProgress: (cb: (p: ExportProgress) => void): Promise<UnlistenFn> =>

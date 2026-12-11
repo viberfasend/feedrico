@@ -12,7 +12,7 @@ use std::time::Instant;
 
 use feedrico_core::assistant::{self, AssistantError};
 use feedrico_core::feeds::ImportSummary;
-use feedrico_core::health::{EmptyFolder, FeedHealth};
+use feedrico_core::health::{EmptyFolder, FeedHealth, RemovedFolder};
 use feedrico_core::{AddOutcome, Discovery, FetchResult, Suggestion};
 use feedrico_core::{
     ArticleDetail, ArticleRow, Fetcher, Layout, Layouts, Library, ListQuery, OpenOptions, Settings,
@@ -488,8 +488,14 @@ fn empty_folders(state: State<'_, AppState>) -> CommandResult<Vec<EmptyFolder>> 
 }
 
 #[tauri::command]
-fn remove_empty_folders(state: State<'_, AppState>) -> CommandResult<Vec<i64>> {
+fn remove_empty_folders(state: State<'_, AppState>) -> CommandResult<Vec<RemovedFolder>> {
     with_library(&state, |l| l.remove_empty_folders())
+}
+
+/// Undo for `remove_empty_folders`: restores the removed Folders with their names and positions.
+#[tauri::command]
+fn restore_folders(removed: Vec<RemovedFolder>, state: State<'_, AppState>) -> CommandResult<()> {
+    with_library(&state, |l| l.restore_folders(&removed))
 }
 
 #[tauri::command]
@@ -1696,6 +1702,7 @@ pub fn run() {
             feed_health,
             empty_folders,
             remove_empty_folders,
+            restore_folders,
             count_articles,
             count_new_articles,
             list_articles,

@@ -18,6 +18,7 @@ import {
   type LibraryInfo,
   type ListQuery,
   type RefreshProgress,
+  type RemovedFolder,
   type Settings,
   type Sidebar,
   type Sort,
@@ -473,10 +474,17 @@ export class AppState {
     return await api.emptyFolders();
   }
 
+  /** Removes all empty Folders; the Sidebar reloads. Returns what was removed, for the undo. */
   async removeEmptyFolders() {
     const removed = await api.removeEmptyFolders();
     await this.loadSidebar();
     return removed;
+  }
+
+  /** Undo for removeEmptyFolders: restores the removed Folders with their names and positions. */
+  async undoRemoveEmptyFolders(removed: RemovedFolder[]) {
+    await api.undoRemoveEmptyFolders(removed);
+    await this.loadSidebar();
   }
 
   async exportOpml(path: string) {
