@@ -21,6 +21,7 @@ pub mod prune;
 pub mod sanitize;
 mod schema;
 pub mod settings;
+pub mod suggest;
 pub mod update;
 
 pub use articles::{ArticleDetail, ArticleRow, ListQuery, Sort, View};
@@ -28,7 +29,7 @@ pub use error::{Error, Result};
 pub use export::{Export, ExportProgress};
 pub use feeds::{AddOutcome, FeedToFetch, FetchResult, FolderFeedNames, ImportSummary, Sidebar};
 pub use ferrico::{SaveBookmarkInput, SaveError, SavedBookmark};
-pub use fetch::{Discovery, Fetcher};
+pub use fetch::{Discovery, Fetcher, Suggestion};
 pub use library::{Library, OpenOptions, Status};
 pub use lock::LockInfo;
 pub use manifest::Manifest;
