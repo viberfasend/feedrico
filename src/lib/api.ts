@@ -313,6 +313,63 @@ export interface FerricoExportSummary {
   failed: number;
 }
 
+// ---- Library Health (issue #153) ----
+
+/** Default staleness threshold in seconds (6 months). */
+export const DEFAULT_STALE_SECONDS = 6 * 30 * 24 * 60 * 60;
+
+/** A Feed's health information for the Library Health dialog. */
+export interface FeedHealth {
+  id: number;
+  title: string;
+  /** The Folder this Feed is in, if any. */
+  folderId: number | null;
+  folderName: string | null;
+  /** Unix seconds of the Feed's last successful fetch. */
+  lastSuccessAt: number | null;
+  /** Unix seconds of the newest Article's Article Date in this Feed, if any. */
+  newestArticleDate: number | null;
+  /** Number of Articles in this Feed. */
+  articleCount: number;
+  /** Whether this Feed is currently broken (has a last_error). */
+  isBroken: boolean;
+  /** The Feed's last error message, if any. */
+  lastError: string | null;
+  siteUrl: string | null;
+  unread: number;
+  /** Media key of the cached favicon; null until one is cached. */
+  favicon: string | null;
+}
+
+/** An empty Folder for the health dialog. */
+export interface EmptyFolder {
+  id: number;
+  name: string;
+}
+
+/** Staleness check result for a Feed. */
+export type Staleness = 'zeroArticles' | 'stale' | 'fresh';
+
+/**
+ * Classify a Feed's staleness given a threshold.
+ * - 'zeroArticles': Feed has no Articles
+ * - 'stale': Feed's newest Article is older than the threshold
+ * - 'fresh': Feed has recent Articles
+ */
+export function classifyStaleness(feed: FeedHealth, thresholdSeconds = DEFAULT_STALE_SECONDS): Staleness {
+  if (feed.articleCount === 0) {
+    return 'zeroArticles';
+  }
+  if (feed.newestArticleDate === null) {
+    return 'zeroArticles';
+  }
+  const now = Math.floor(Date.now() / 1000);
+  if (now - feed.newestArticleDate >= thresholdSeconds) {
+    return 'stale';
+  }
+  return 'fresh';
+}
+
 export const api = {
   startup: () => invoke<Startup>('startup'),
   recentLibraries: () => invoke<string[]>('recent_libraries'),
@@ -353,6 +410,12 @@ export const api = {
   undoFolderMoves: (applied: AppliedMoves) => invoke<void>('undo_folder_moves', { applied }),
   /** Fetches one Feed now, ignoring its backoff. */
   retryFeed: (id: number) => invoke<RetryOutcome>('retry_feed', { id }),
+  /** Get health information for all Feeds. */
+  feedHealth: () => invoke<FeedHealth[]>('feed_health'),
+  /** Get all empty Folders. */
+  emptyFolders: () => invoke<EmptyFolder[]>('empty_folders'),
+  /** Remove all empty Folders; returns the ids of removed Folders. */
+  removeEmptyFolders: () => invoke<number[]>('remove_empty_folders'),
   exportOpml: (path: string) => invoke<void>('export_opml', { path }),
   exportLibrary: (path: string) => invoke<void>('export_library', { path }),
   onExportProgress: (cb: (p: ExportProgress) => void): Promise<UnlistenFn> =>

@@ -65,6 +65,8 @@ export class AppState {
   addFeedOpen = $state(false);
   /** The Broken Feeds dialog. */
   brokenFeedsOpen = $state(false);
+  /** The Library Health dialog (issue #153). */
+  libraryHealthOpen = $state(false);
   /** Broken Feeds with the name of their Folder, in sidebar order (spec: "Broken Feeds"). */
   brokenFeeds = $derived.by(() => {
     const sidebar = this.sidebar;
@@ -460,6 +462,21 @@ export class AppState {
       this.notify(message);
       return message;
     }
+  }
+
+  // Library Health API methods (issue #153)
+  async feedHealth() {
+    return await api.feedHealth();
+  }
+
+  async emptyFolders() {
+    return await api.emptyFolders();
+  }
+
+  async removeEmptyFolders() {
+    const removed = await api.removeEmptyFolders();
+    await this.loadSidebar();
+    return removed;
   }
 
   async exportOpml(path: string) {
