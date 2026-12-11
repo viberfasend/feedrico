@@ -125,6 +125,7 @@
     ...(app.brokenFeeds.length
       ? [{ label: `Broken Feeds (${app.brokenFeeds.length})…`, onclick: () => (app.brokenFeedsOpen = true) }]
       : []),
+    { label: 'Library Health…', onclick: () => (app.libraryHealthOpen = true) },
     // Assistant entry points exist only with a set-up Assistant (off by default, ADR 0005).
     ...(assist.setup?.disclosureAccepted
       ? [

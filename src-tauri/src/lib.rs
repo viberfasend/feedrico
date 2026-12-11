@@ -12,6 +12,7 @@ use std::time::Instant;
 
 use feedrico_core::assistant::{self, AssistantError};
 use feedrico_core::feeds::ImportSummary;
+use feedrico_core::health::{EmptyFolder, FeedHealth};
 use feedrico_core::{AddOutcome, Discovery, FetchResult, Suggestion};
 use feedrico_core::{
     ArticleDetail, ArticleRow, Fetcher, Layout, Layouts, Library, ListQuery, OpenOptions, Settings,
@@ -474,6 +475,21 @@ async fn assistant_detect(
 #[tauri::command]
 fn sidebar(today_since: i64, state: State<'_, AppState>) -> CommandResult<Sidebar> {
     with_library(&state, |l| l.sidebar(today_since))
+}
+
+#[tauri::command]
+fn feed_health(state: State<'_, AppState>) -> CommandResult<Vec<FeedHealth>> {
+    with_library(&state, |l| l.feed_health())
+}
+
+#[tauri::command]
+fn empty_folders(state: State<'_, AppState>) -> CommandResult<Vec<EmptyFolder>> {
+    with_library(&state, |l| l.empty_folders())
+}
+
+#[tauri::command]
+fn remove_empty_folders(state: State<'_, AppState>) -> CommandResult<Vec<i64>> {
+    with_library(&state, |l| l.remove_empty_folders())
 }
 
 #[tauri::command]
@@ -1677,6 +1693,9 @@ pub fn run() {
             unsubscribe_feeds,
             retry_feed,
             sidebar,
+            feed_health,
+            empty_folders,
+            remove_empty_folders,
             count_articles,
             count_new_articles,
             list_articles,
