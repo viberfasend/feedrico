@@ -5,11 +5,19 @@ use std::time::Duration;
 
 use reqwest::StatusCode;
 use reqwest::header::{CONTENT_TYPE, ETAG, IF_MODIFIED_SINCE, IF_NONE_MATCH, LAST_MODIFIED};
+use serde::Serialize;
 
 use crate::discover::{self, Candidate};
 use crate::feeds::{FeedToFetch, FetchResult};
 use crate::update::{self, UpdateStatus};
 use crate::{Error, Result, parse};
+
+/// A Feed suggestion: the URL and title found via discovery.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+pub struct Suggestion {
+    pub url: String,
+    pub title: String,
+}
 
 const USER_AGENT: &str = concat!(
     "Feedrico/",
@@ -72,6 +80,23 @@ impl Fetcher {
     /// The shared HTTP client, for calls that are not Feed fetching (e.g. Ferrico's loopback API).
     pub fn client(&self) -> &reqwest::Client {
         &self.client
+    }
+
+    /// Fetches HTML content from a URL. Used for feed discovery.
+    pub async fn fetch_html(&self, url: &str) -> Result<Vec<u8>> {
+        let (_, body) = self.get_body(url).await?;
+        Ok(body)
+    }
+
+    /// Validates a URL as a Feed and returns its title. Returns None if not a valid Feed.
+    pub async fn validate_feed(&self, url: &str) -> Result<Option<Suggestion>> {
+        let (final_url, body) = self.get_body(url).await?;
+        if let Some((Discovery::Found { url, title, .. }, _)) =
+            self.validate_bytes(&body, &final_url).await
+        {
+            return Ok(Some(Suggestion { url, title }));
+        }
+        Ok(None)
     }
 
     /// Fetches and parses one Feed. Never fails: errors become `FetchResult::Failed` so they can

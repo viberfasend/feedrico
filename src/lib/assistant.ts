@@ -62,7 +62,8 @@ export type AssistantAction =
     }
   | { kind: 'searchQuery'; question: string }
   | { kind: 'briefing'; query: ListQuery }
-  | { kind: 'picks'; query: ListQuery };
+  | { kind: 'picks'; query: ListQuery }
+  | { kind: 'feedSuggestions'; feedTitles: string[]; siteDomains: string[] };
 
 /** One proposed move from a 'folderSuggestions' run: the run's structured output. */
 export interface FolderSuggestion {

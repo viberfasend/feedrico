@@ -1,10 +1,12 @@
 <script lang="ts">
   import { assist } from '../assistant-state.svelte';
   import { folderSuggestions } from '../folder-suggestions.svelte';
+  import { feedSuggestions } from '../feed-suggestions.svelte';
   import { rank, type Rankable } from '../palette';
   import { panes } from '../pane-state.svelte';
   import { app } from '../state.svelte';
   import Dialog from '../ui/Dialog.svelte';
+  import FeedSuggestions from './FeedSuggestions.svelte';
   import Input from '../ui/Input.svelte';
   import { formatShortcut, type ShortcutId } from '../shortcuts';
   import Icon, { type IconName } from './Icon.svelte';
@@ -72,6 +74,31 @@
               icon: 'folder' as const,
               label: 'Assistant: Suggest Folders for unsorted Feeds…',
               run: () => folderSuggestions.start({ kind: 'topLevel' }),
+            },
+          ]
+        : []),
+      // Feed suggestions: same-site discovery for the selected Feed (issue #152).
+      ...(app.selection.kind === 'feed'
+        ? [
+            {
+              id: 'action:suggestFeeds',
+              group: 'action' as const,
+              icon: 'plus' as const,
+              label: 'Suggest Feeds from this Feed\'s site…',
+              run: () => {
+                const selection = app.selection;
+                if (selection.kind !== 'feed') return;
+                const feed = app.sidebar?.feeds.find((f) => f.id === selection.id) ??
+                  app.sidebar?.folders.flatMap((f) => f.feeds).find((f) => f.id === selection.id);
+                if (feed) {
+                  feedSuggestions.start({
+                    kind: 'feed',
+                    id: feed.id,
+                    title: feed.title,
+                    siteUrl: feed.siteUrl ?? '',
+                  });
+                }
+              },
             },
           ]
         : []),
@@ -189,6 +216,8 @@
     {/each}
   </div>
 </Dialog>
+
+<FeedSuggestions />
 
 <style>
   /* Passed through to the Dialog component's element, so it must be global. */

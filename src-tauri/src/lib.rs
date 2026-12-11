@@ -12,7 +12,7 @@ use std::time::Instant;
 
 use feedrico_core::assistant::{self, AssistantError};
 use feedrico_core::feeds::ImportSummary;
-use feedrico_core::{AddOutcome, Discovery, FetchResult};
+use feedrico_core::{AddOutcome, Discovery, FetchResult, Suggestion};
 use feedrico_core::{
     ArticleDetail, ArticleRow, Fetcher, Layout, Layouts, Library, ListQuery, OpenOptions, Settings,
     Sidebar, Status, UpdateStatus, opml,
@@ -287,6 +287,53 @@ fn import_opml(path: PathBuf, state: State<'_, AppState>) -> CommandResult<Impor
 async fn discover_feed(input: String, app: AppHandle) -> CommandResult<Discovery> {
     let fetcher = app.state::<AppState>().fetcher.clone();
     Ok(fetcher.discover(&input).await?)
+}
+
+/// Suggests Feeds from a Feed's site URL (issue #152, same-site discovery).
+/// Runs autodiscovery against the site URL and returns only Feeds not already in the Library.
+#[tauri::command]
+async fn suggest_feeds(
+    site_url: String,
+    existing_feed_urls: Vec<String>,
+    app: AppHandle,
+) -> CommandResult<Vec<Suggestion>> {
+    let fetcher = app.state::<AppState>().fetcher.clone();
+    Ok(
+        feedrico_core::suggest::suggest_from_site_url(&fetcher, &site_url, &existing_feed_urls)
+            .await?,
+    )
+}
+
+/// Fast version of suggest_feeds: returns candidates from link tags without full validation.
+#[tauri::command]
+async fn suggest_feeds_fast(
+    site_url: String,
+    existing_feed_urls: Vec<String>,
+    app: AppHandle,
+) -> CommandResult<Vec<feedrico_core::discover::Candidate>> {
+    let fetcher = app.state::<AppState>().fetcher.clone();
+    Ok(
+        feedrico_core::suggest::suggest_from_site_url_fast(
+            &fetcher,
+            &site_url,
+            &existing_feed_urls,
+        )
+        .await?,
+    )
+}
+
+/// Verifies Assistant-suggested URLs and returns only the valid Feeds not already in the Library.
+#[tauri::command]
+async fn verify_feed_candidates(
+    candidate_urls: Vec<String>,
+    existing_feed_urls: Vec<String>,
+    app: AppHandle,
+) -> CommandResult<Vec<Suggestion>> {
+    let fetcher = app.state::<AppState>().fetcher.clone();
+    Ok(
+        feedrico_core::suggest::verify_candidates(&fetcher, &candidate_urls, &existing_feed_urls)
+            .await?,
+    )
 }
 
 #[tauri::command]
@@ -1659,6 +1706,9 @@ pub fn run() {
             perf_finish,
             assistant_detect,
             article_index,
+            suggest_feeds,
+            suggest_feeds_fast,
+            verify_feed_candidates,
         ])
         .build(tauri::generate_context!())
         .expect("error while building Feedrico")

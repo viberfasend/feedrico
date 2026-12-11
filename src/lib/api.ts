@@ -245,6 +245,11 @@ export type Discovery =
   | { kind: 'found'; url: string; title: string; siteUrl: string | null }
   | { kind: 'choose'; candidates: FeedCandidate[] };
 
+export interface Suggestion {
+  url: string;
+  title: string;
+}
+
 export type AddOutcome = { kind: 'added'; feedId: number } | { kind: 'exists'; feedId: number };
 
 export interface ExportProgress {
@@ -319,6 +324,15 @@ export const api = {
   close: () => invoke<void>('library_close'),
   importOpml: (path: string) => invoke<ImportSummary>('import_opml', { path }),
   discoverFeed: (input: string) => invoke<Discovery>('discover_feed', { input }),
+  /** Suggest Feeds from a Feed's site URL (issue #152). */
+  suggestFeeds: (siteUrl: string, existingFeedUrls: string[]) =>
+    invoke<Suggestion[]>('suggest_feeds', { siteUrl, existingFeedUrls }),
+  /** Fast version that returns candidates without full validation. */
+  suggestFeedsFast: (siteUrl: string, existingFeedUrls: string[]) =>
+    invoke<FeedCandidate[]>('suggest_feeds_fast', { siteUrl, existingFeedUrls }),
+  /** Verify Assistant-suggested URLs and return only valid Feeds. */
+  verifyFeedCandidates: (candidateUrls: string[], existingFeedUrls: string[]) =>
+    invoke<Suggestion[]>('verify_feed_candidates', { candidateUrls, existingFeedUrls }),
   addFeed: (url: string, title: string, siteUrl: string | null, folderId: number | null) =>
     invoke<AddOutcome>('add_feed', { url, title, siteUrl, folderId }),
   renameFeed: (id: number, title: string) => invoke<void>('rename_feed', { id, title }),
