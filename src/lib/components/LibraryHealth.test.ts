@@ -169,4 +169,23 @@ describe('Library Health dialog: removing empty Folders', () => {
     expect(mockApi.emptyFolders).toHaveBeenCalled();
     expect(dialog()!.textContent).toContain('Archive leftovers');
   });
+
+  it('names the newest Article date, not the oldest (newestArticleDate is a max)', async () => {
+    await mountApp();
+    await openDialog();
+    const row = [...document.querySelectorAll('.library-health-dialog [role="listitem"]')]
+      .find((r) => r.textContent?.includes('Old Blog'))!;
+    // `article_date` feeds in as max(article_date), so the date shown is the Feed's newest.
+    expect(row.textContent).toContain('newest');
+    expect(row.textContent).not.toContain('oldest');
+  });
+
+  it('counts the list as stale or empty Feeds (zero-Article Feeds are not stale)', async () => {
+    await mountApp();
+    await openDialog();
+    expect(dialog()!.textContent).toContain('1 stale or empty Feed');
+    expect(document.querySelector('.library-health-dialog [role="list"]')!.getAttribute('aria-label')).toBe(
+      'Stale or empty Feeds',
+    );
+  });
 });

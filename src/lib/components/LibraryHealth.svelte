@@ -76,13 +76,14 @@
   const lastWorked = (at: number | null) =>
     at ? `last worked ${new Date(at * 1000).toLocaleDateString()}` : 'has never worked';
 
-  const oldestArticle = (at: number | null) =>
-    at ? `oldest ${new Date(at * 1000).toLocaleDateString()}` : 'no Articles';
+  // `newestArticleDate` is max(article_date), so this date is the Feed's newest Article.
+  const newestArticle = (at: number | null) =>
+    at ? `newest ${new Date(at * 1000).toLocaleDateString()}` : 'no Articles';
 
   const stalenessLabel = (f: FeedHealth) => {
     const s = classifyStaleness(f, staleThreshold);
     if (s === 'zeroArticles') return 'no Articles';
-    if (s === 'stale') return oldestArticle(f.newestArticleDate);
+    if (s === 'stale') return newestArticle(f.newestArticleDate);
     return 'fresh';
   };
 
@@ -157,14 +158,14 @@
     <p class="intro">
       {allFeeds.length === 0 && emptyFolders.length === 0
         ? 'Your Library is healthy!'
-        : `${allFeeds.length} stale ${allFeeds.length === 1 ? 'Feed' : 'Feeds'}${emptyFolders.length > 0 ? `, ${emptyFolders.length} empty ${emptyFolders.length === 1 ? 'Folder' : 'Folders'}` : ''}.`}
+        : `${allFeeds.length} stale or empty ${allFeeds.length === 1 ? 'Feed' : 'Feeds'}${emptyFolders.length > 0 ? `, ${emptyFolders.length} empty ${emptyFolders.length === 1 ? 'Folder' : 'Folders'}` : ''}.`}
     </p>
 
     {#if allFeeds.length > 0}
       <div
         class="list"
         role="list"
-        aria-label="Stale Feeds"
+        aria-label="Stale or empty Feeds"
         bind:clientHeight={viewHeight}
         onscroll={(e) => (scrollTop = (e.currentTarget as HTMLDivElement).scrollTop)}
       >
