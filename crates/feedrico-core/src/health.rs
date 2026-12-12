@@ -4,7 +4,7 @@
 //! This module provides queries to find stale Feeds and empty Folders for the Library Health
 //! dialog (issue #153).
 
-use serde::Serialize;
+use serde::{Deserialize, Serialize};
 
 use crate::{Library, Result};
 
@@ -36,12 +36,13 @@ pub struct FeedHealth {
     pub favicon: Option<String>,
 }
 
-/// An empty Folder for the health dialog.
-#[derive(Debug, Clone, Serialize)]
+/// An empty Folder for the health dialog. `position` lets an undo put it back where it was.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct EmptyFolder {
     pub id: i64,
     pub name: String,
+    pub position: i64,
 }
 
 /// Staleness check result for a Feed.
@@ -157,7 +158,7 @@ impl Library {
         let conn = self.conn();
         Ok(conn
             .prepare(
-                "SELECT f.id, f.name
+                "SELECT f.id, f.name, f.position
                  FROM folder f
                  WHERE NOT EXISTS (SELECT 1 FROM feed WHERE folder_id = f.id)
                  ORDER BY f.position, f.name COLLATE NOCASE",
@@ -166,27 +167,61 @@ impl Library {
                 Ok(EmptyFolder {
                     id: r.get(0)?,
                     name: r.get(1)?,
+                    position: r.get(2)?,
                 })
             })?
             .collect::<rusqlite::Result<_>>()?)
     }
 
-    /// Remove empty Folders in one transaction. Returns the ids of removed Folders.
-    /// This is undoable: the Folders can be recreated with the same names, and no Feeds are touched.
-    pub fn remove_empty_folders(&self) -> Result<Vec<i64>> {
+    /// Removes every empty Folder in one step and returns them, for `restore_folders`. Feeds are
+    /// never touched: an empty Folder has none.
+    pub fn remove_empty_folders(&self) -> Result<Vec<EmptyFolder>> {
         let tx = self.conn().unchecked_transaction()?;
-        let removed: Vec<i64> = tx
-            .prepare(
-                "SELECT id FROM folder
-                 WHERE NOT EXISTS (SELECT 1 FROM feed WHERE folder_id = folder.id)",
-            )?
-            .query_map([], |r| r.get(0))?
-            .collect::<rusqlite::Result<_>>()?;
-        for id in &removed {
-            tx.execute("DELETE FROM folder WHERE id = ?1", [id])?;
+        let removed = {
+            let mut stmt = tx.prepare(
+                "SELECT id, name, position FROM folder
+                 WHERE NOT EXISTS (SELECT 1 FROM feed WHERE folder_id = folder.id)
+                 ORDER BY position, name COLLATE NOCASE",
+            )?;
+            stmt.query_map([], |r| {
+                Ok(EmptyFolder {
+                    id: r.get(0)?,
+                    name: r.get(1)?,
+                    position: r.get(2)?,
+                })
+            })?
+            .collect::<rusqlite::Result<Vec<_>>>()?
+        };
+        for folder in &removed {
+            tx.execute("DELETE FROM folder WHERE id = ?1", [folder.id])?;
         }
         tx.commit()?;
         Ok(removed)
+    }
+
+    /// Undo for `remove_empty_folders`: puts the Folders back with their id, name and position.
+    /// A Folder whose name exists again by now is skipped, so an undo never duplicates one.
+    pub fn restore_folders(&self, folders: &[EmptyFolder]) -> Result<()> {
+        let tx = self.conn().unchecked_transaction()?;
+        for folder in folders {
+            let taken: bool = tx.query_row(
+                "SELECT EXISTS (SELECT 1 FROM folder WHERE name = ?1 COLLATE NOCASE)",
+                [&folder.name],
+                |r| r.get(0),
+            )?;
+            if taken {
+                continue;
+            }
+            // Keep the id when it is still free, so the sidebar and selection see the same Folder.
+            tx.execute(
+                "INSERT INTO folder (id, name, position)
+                 VALUES ((SELECT CASE WHEN EXISTS (SELECT 1 FROM folder WHERE id = ?1)
+                                 THEN NULL ELSE ?1 END), ?2, ?3)",
+                rusqlite::params![folder.id, folder.name, folder.position],
+            )?;
+        }
+        tx.commit()?;
+        Ok(())
     }
 
     /// Get all stale Feeds based on a threshold.
@@ -332,6 +367,8 @@ mod tests {
 
         let removed = library.remove_empty_folders().unwrap();
         assert_eq!(removed.len(), 1);
+        assert_eq!(removed[0].name, "Empty");
+        assert_eq!(removed[0].position, 10);
 
         // Tech and News should still exist
         let folders = library.empty_folders().unwrap();
@@ -341,6 +378,44 @@ mod tests {
         assert_eq!(sidebar.folders.len(), 2);
         assert!(sidebar.folders.iter().any(|f| f.name == "Tech"));
         assert!(sidebar.folders.iter().any(|f| f.name == "News"));
+    }
+
+    // Bug (0.6.0): "Undo" after removing empty Folders only reloaded the dialog; the Folders
+    // stayed gone. Undo must put them back exactly, and never duplicate a Folder.
+    #[test]
+    fn restore_folders_undoes_remove_empty_folders_exactly() {
+        let root = tempfile::tempdir().unwrap();
+        let library = Library::create(&root.path().join(DIR_NAME)).unwrap();
+        library
+            .import_opml(&[opml_feed("https://a.example", Some("Tech"))])
+            .unwrap();
+        let conn = library.conn();
+        conn.execute(
+            "INSERT INTO folder (id, name, position) VALUES (7, 'Empty', 10), (8, 'Later', 11)",
+            [],
+        )
+        .unwrap();
+        let before = library.empty_folders().unwrap();
+
+        let removed = library.remove_empty_folders().unwrap();
+        assert!(library.empty_folders().unwrap().is_empty());
+        // Meanwhile someone made a Folder named "Later" again: undo must not duplicate it.
+        conn.execute("INSERT INTO folder (name) VALUES ('later')", [])
+            .unwrap();
+        library.restore_folders(&removed).unwrap();
+
+        let after = library.empty_folders().unwrap();
+        assert_eq!(after.len(), 2, "Empty is back, Later is not duplicated");
+        let empty = after.iter().find(|f| f.name == "Empty").unwrap();
+        assert_eq!(*empty, before[0], "same id, name and position");
+        let laters: i64 = conn
+            .query_row(
+                "SELECT count(*) FROM folder WHERE name = 'Later' COLLATE NOCASE",
+                [],
+                |r| r.get(0),
+            )
+            .unwrap();
+        assert_eq!(laters, 1);
     }
 
     #[test]

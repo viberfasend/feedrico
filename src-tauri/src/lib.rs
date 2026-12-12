@@ -488,8 +488,14 @@ fn empty_folders(state: State<'_, AppState>) -> CommandResult<Vec<EmptyFolder>> 
 }
 
 #[tauri::command]
-fn remove_empty_folders(state: State<'_, AppState>) -> CommandResult<Vec<i64>> {
+fn remove_empty_folders(state: State<'_, AppState>) -> CommandResult<Vec<EmptyFolder>> {
     with_library(&state, |l| l.remove_empty_folders())
+}
+
+/// Undo for `remove_empty_folders`.
+#[tauri::command]
+fn restore_folders(folders: Vec<EmptyFolder>, state: State<'_, AppState>) -> CommandResult<()> {
+    with_library(&state, |l| l.restore_folders(&folders))
 }
 
 #[tauri::command]
@@ -1696,6 +1702,7 @@ pub fn run() {
             feed_health,
             empty_folders,
             remove_empty_folders,
+            restore_folders,
             count_articles,
             count_new_articles,
             list_articles,
