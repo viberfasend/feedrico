@@ -71,8 +71,8 @@ impl Library {
     }
 }
 
-/// The same Feed whatever the scheme, trailing slash or fragment: `http://x/feed/` and
-/// `https://x/feed` are one Feed for suggestions.
+/// The same Feed whatever the scheme, `www.` host prefix, trailing slash or fragment:
+/// `http://x/feed/` and `https://www.x/feed` are one Feed for suggestions.
 fn url_key(url: &str) -> String {
     match Url::parse(url) {
         Ok(u) => {
@@ -82,7 +82,26 @@ fn url_key(url: &str) -> String {
             let query = u.query().map(|q| format!("?{q}")).unwrap_or_default();
             format!("{host}{port}{}{query}", u.path().trim_end_matches('/'))
         }
-        Err(_) => url.trim().trim_end_matches('/').to_owned(),
+        // Url::parse rejects some spellings of an otherwise fine Feed URL — a `www.` prefix on
+        // an IP-literal host, a bare host without a scheme. Normalize those by hand the same
+        // way, so a followed Feed stored under such a spelling is still recognized as followed.
+        Err(_) => {
+            let trimmed = url.trim();
+            let without_fragment = trimmed.split('#').next().unwrap_or(trimmed);
+            let (rest, query) = match without_fragment.split_once('?') {
+                Some((rest, q)) => (rest, format!("?{q}")),
+                None => (without_fragment, String::new()),
+            };
+            let rest = rest.split_once("://").map_or(rest, |(_, r)| r);
+            let (authority, path) = match rest.split_once('/') {
+                Some((a, p)) => (a, format!("/{p}")),
+                None => (rest, String::new()),
+            };
+            let host = authority.rsplit('@').next().unwrap_or(authority);
+            let host = host.to_ascii_lowercase();
+            let host = host.strip_prefix("www.").unwrap_or(&host);
+            format!("{host}{}{query}", path.trim_end_matches('/'))
+        }
     }
 }
 
@@ -198,6 +217,60 @@ mod tests {
         );
     }
 
+    // Bug (0.6.1): a site with two Feeds X and Y, both already in the Library, still suggested
+    // Y when asked from X. The whole run through the Library (`suggestion_source`) must leave
+    // out every followed Feed.
+    #[tokio::test]
+    async fn never_suggests_feeds_the_library_already_follows() {
+        let base = serve(vec![
+            ("/", "text/html", TWO_FEEDS.into()),
+            ("/feed.xml", "application/rss+xml", RSS.into()),
+            ("/atom.xml", "application/rss+xml", RSS.into()),
+        ]);
+        let feed_x = format!("{base}/feed.xml");
+        let feed_y = format!("{base}/atom.xml");
+        let (_root, library) = library_with(&[
+            (feed_x.as_str(), Some(base.as_str())),
+            (feed_y.as_str(), Some(base.as_str())),
+        ]);
+        let source = library.suggestion_source(1).unwrap();
+        assert_eq!(source.site_url, format!("{base}/"));
+        let suggestions = suggest_feeds(&fetcher(), &source.site_url, &source.known_urls)
+            .await
+            .unwrap();
+        assert!(
+            suggestions.is_empty(),
+            "already-followed Feeds were suggested: {suggestions:?}"
+        );
+    }
+
+    // The normalization contract of `url_key`: scheme, `www.` prefix, host case, fragment,
+    // default port, trailing slash — including spellings `Url::parse` itself rejects.
+    #[test]
+    fn url_key_treats_spelling_variants_as_one_feed() {
+        let variants = [
+            "http://example.com/feed.xml",
+            "https://example.com/feed.xml",
+            "http://www.example.com/feed.xml",
+            "https://WWW.Example.COM/feed.xml/",
+            "http://example.com/feed.xml#frag",
+            "http://example.com:80/feed.xml",
+            "example.com/feed.xml", // no scheme: parses only as a relative URL
+        ];
+        for spelling in variants {
+            assert_eq!(
+                url_key(spelling),
+                url_key(variants[0]),
+                "spelling {spelling:?}"
+            );
+        }
+        // A `www.` prefix on an IP-literal host also fails to parse; still the same Feed.
+        assert_eq!(
+            url_key("http://www.127.0.0.1:8080/feed.xml"),
+            url_key("https://127.0.0.1:8080/feed.xml/")
+        );
+    }
+
     #[tokio::test]
     async fn leaves_out_feeds_the_library_follows_even_spelled_differently() {
         let base = serve(vec![
@@ -210,6 +283,109 @@ mod tests {
         let suggestions = suggest_feeds(&fetcher(), &base, &known).await.unwrap();
         assert_eq!(suggestions.len(), 1);
         assert!(suggestions[0].url.ends_with("/atom.xml"));
+    }
+
+    // Bug (0.6.1): every spelling of a followed Feed must count as followed — scheme (http vs
+    // https), a `www.` prefix on the host, a trailing slash — for both Feeds of the site.
+    // A `www.` prefix on the host makes `Url::parse` reject the URL (it reads the host as a bad
+    // IPv4 address), and the old fallback keyed such a URL by its raw string, so the followed
+    // Feed was offered back.
+    #[tokio::test]
+    async fn leaves_out_followed_feeds_spelled_with_www_scheme_or_slash() {
+        let base = serve(vec![
+            ("/", "text/html", TWO_FEEDS.into()),
+            ("/feed.xml", "application/rss+xml", RSS.into()),
+            ("/atom.xml", "application/rss+xml", RSS.into()),
+        ]);
+        let host = base.strip_prefix("http://").unwrap();
+        let known = vec![
+            format!("https://www.{host}/feed.xml"), // https + www, no slash
+            format!("http://{host}/atom.xml/"),     // http + trailing slash
+        ];
+        let suggestions = suggest_feeds(&fetcher(), &base, &known).await.unwrap();
+        assert!(
+            suggestions.is_empty(),
+            "already-followed Feeds were suggested: {suggestions:?}"
+        );
+    }
+
+    /// Like `serve`, but `redirects` answer 301 with a `Location` header.
+    fn serve_with_redirects(
+        routes: Vec<(&'static str, &'static str, String)>,
+        redirects: Vec<(&'static str, String)>,
+    ) -> String {
+        let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+        let base = format!("http://{}", listener.local_addr().unwrap());
+        std::thread::spawn(move || {
+            for stream in listener.incoming() {
+                let Ok(mut stream) = stream else { continue };
+                let mut buf = [0u8; 2048];
+                let n = stream.read(&mut buf).unwrap_or(0);
+                let request = String::from_utf8_lossy(&buf[..n]);
+                let path = request.split_whitespace().nth(1).unwrap_or("/");
+                let reply = if let Some((_, location)) = redirects.iter().find(|(p, ..)| *p == path)
+                {
+                    format!(
+                        "HTTP/1.1 301 Moved Permanently\r\nLocation: {location}\r\nContent-Length: 0\r\nConnection: close\r\n\r\n"
+                    )
+                } else {
+                    match routes.iter().find(|(p, ..)| *p == path) {
+                        Some((_, kind, body)) => format!(
+                            "HTTP/1.1 200 OK\r\nContent-Type: {kind}\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{body}",
+                            body.len()
+                        ),
+                        None => {
+                            "HTTP/1.1 404 Not Found\r\nContent-Length: 0\r\nConnection: close\r\n\r\n"
+                                .into()
+                        }
+                    }
+                };
+                let _ = stream.write_all(reply.as_bytes());
+            }
+        });
+        base
+    }
+
+    // Bug (0.6.1): a link whose redirect lands on a followed Feed's final URL must not be
+    // offered, even though the linked URL itself is not in the Library.
+    #[tokio::test]
+    async fn leaves_out_a_link_that_redirects_to_a_followed_feed() {
+        let page = r#"<head><link rel="alternate" type="application/rss+xml" title="Posts" href="/old.xml"></head>"#;
+        let base = serve_with_redirects(
+            vec![
+                ("/", "text/html", page.into()),
+                ("/feed.xml", "application/rss+xml", RSS.into()),
+            ],
+            vec![("/old.xml", "/feed.xml".to_owned())],
+        );
+        // The Library follows the Feed under its final (post-redirect) URL.
+        let known = vec![format!("{base}/feed.xml")];
+        let suggestions = suggest_feeds(&fetcher(), &base, &known).await.unwrap();
+        assert!(
+            suggestions.is_empty(),
+            "a followed Feed was suggested via a redirect: {suggestions:?}"
+        );
+    }
+
+    // Bug (0.6.1): same when the Library stores the pre-redirect URL and the site links
+    // another address that redirects onto it.
+    #[tokio::test]
+    async fn leaves_out_a_redirect_onto_the_stored_pre_redirect_url() {
+        let page = r#"<head><link rel="alternate" type="application/rss+xml" title="Posts" href="/new.xml"></head>"#;
+        let base = serve_with_redirects(
+            vec![
+                ("/", "text/html", page.into()),
+                ("/old.xml", "application/rss+xml", RSS.into()),
+            ],
+            vec![("/new.xml", "/old.xml".to_owned())],
+        );
+        // The Library follows the Feed under the URL it was subscribed with (pre-redirect).
+        let known = vec![format!("{base}/old.xml")];
+        let suggestions = suggest_feeds(&fetcher(), &base, &known).await.unwrap();
+        assert!(
+            suggestions.is_empty(),
+            "a followed Feed was suggested via a redirect: {suggestions:?}"
+        );
     }
 
     // Bug (0.6.0): the UI used a "fast" path that offered every common Feed path unvalidated,
