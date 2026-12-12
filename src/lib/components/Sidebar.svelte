@@ -9,6 +9,7 @@
   import ActionButton from '../ui/ActionButton.svelte';
   import Button from '../ui/Button.svelte';
   import ContextMenu, { type MenuItem } from '../ui/ContextMenu.svelte';
+  import { feedSuggestions } from '../feed-suggestions.svelte';
   import Dialog from '../ui/Dialog.svelte';
   import Menu from '../ui/Menu.svelte';
   import FeedIcon from './FeedIcon.svelte';
@@ -58,6 +59,11 @@
       for (const folder of app.sidebar?.folders ?? []) {
         items.push({ label: folder.name, onclick: () => void moveTo(target.feed.id, folder.id) });
       }
+      items.push({
+        label: 'Suggest Feeds…',
+        separatorBefore: true,
+        onclick: () => void feedSuggestions.start(target.feed.id),
+      });
       items.push({ label: 'Unsubscribe…', danger: true, separatorBefore: true, onclick: () => (confirm = target) });
     } else {
       // Sort this Folder's Feeds with the Assistant, when one is set up.

@@ -1,127 +1,147 @@
-//! Feed suggestions based on existing Feeds (issue #152).
+//! Feed suggestions (#152): the other Feeds a followed Feed's site offers.
 //!
-//! Pure local discovery: for a Feed's site URL, run autodiscovery and return only the Feeds
-//! not already in the Library. No background requests, everything on explicit user action.
+//! Same-site discovery only, with the same autodiscovery as Add Feed (`discover.rs`): the
+//! site's `<link rel="alternate">` Feeds, else the common Feed paths. Every candidate is
+//! validated before it is offered, and Feeds the Library already follows are left out. Requests
+//! go only to the host of a Feed the user already follows, and only while the user runs the
+//! action (spec: network policy).
 
-use crate::discover::{self, Candidate};
-use crate::fetch::{Fetcher, Suggestion};
-use crate::{Error, Result};
+use std::collections::HashSet;
 
-/// Suggest Feeds from a Feed's site URL by running autodiscovery against it.
-/// Only returns Feeds that are not already in `existing_feed_urls`.
-///
-/// Uses the Fetcher's client to fetch HTML and then parses feed links.
-pub async fn suggest_from_site_url(
+use serde::Serialize;
+use url::Url;
+
+use crate::discover;
+use crate::fetch::Fetcher;
+use crate::{Error, Library, Result};
+
+/// How many candidates one suggestion run validates, so a hostile page can't make us crawl.
+const MAX_CANDIDATES: usize = 8;
+
+/// A validated Feed the Library doesn't follow yet.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+pub struct Suggestion {
+    pub url: String,
+    pub title: String,
+}
+
+/// What a suggestion run for one Feed needs from the Library.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct SuggestionSource {
+    /// The page to look at: the Feed's site URL, else the root of the Feed's own host.
+    pub site_url: String,
+    /// Every Feed URL in the Library, so followed Feeds are never suggested.
+    pub known_urls: Vec<String>,
+}
+
+impl Library {
+    /// The site to ask for more Feeds, and the Feed URLs the Library already follows.
+    pub fn suggestion_source(&self, feed_id: i64) -> Result<SuggestionSource> {
+        let conn = self.conn();
+        let (url, site_url): (String, Option<String>) = conn
+            .query_row(
+                "SELECT url, site_url FROM feed WHERE id = ?1",
+                [feed_id],
+                |r| Ok((r.get(0)?, r.get(1)?)),
+            )
+            .map_err(|e| match e {
+                rusqlite::Error::QueryReturnedNoRows => Error::NotFound,
+                e => e.into(),
+            })?;
+        let site_url = site_url
+            .as_deref()
+            .and_then(discover::normalize_input)
+            .or_else(|| {
+                // No site URL: the root of the Feed's own host is the next best page.
+                Url::parse(&url)
+                    .ok()
+                    .filter(|u| u.host_str().is_some())
+                    .and_then(|u| u.join("/").ok())
+            })
+            .ok_or_else(|| Error::Feed("this Feed has no website to look at".into()))?;
+        let known_urls = conn
+            .prepare("SELECT url FROM feed")?
+            .query_map([], |r| r.get(0))?
+            .collect::<rusqlite::Result<_>>()?;
+        Ok(SuggestionSource {
+            site_url: site_url.to_string(),
+            known_urls,
+        })
+    }
+}
+
+/// The same Feed whatever the scheme, trailing slash or fragment: `http://x/feed/` and
+/// `https://x/feed` are one Feed for suggestions.
+fn url_key(url: &str) -> String {
+    match Url::parse(url) {
+        Ok(u) => {
+            let host = u.host_str().unwrap_or_default().to_ascii_lowercase();
+            let host = host.strip_prefix("www.").unwrap_or(&host).to_owned();
+            let port = u.port().map(|p| format!(":{p}")).unwrap_or_default();
+            let query = u.query().map(|q| format!("?{q}")).unwrap_or_default();
+            format!("{host}{port}{}{query}", u.path().trim_end_matches('/'))
+        }
+        Err(_) => url.trim().trim_end_matches('/').to_owned(),
+    }
+}
+
+/// Looks at `site_url` for Feeds and returns the valid ones not in `known_urls`, in the order the
+/// site lists them. Fails only when the site itself can't be read.
+pub async fn suggest_feeds(
     fetcher: &Fetcher,
     site_url: &str,
-    existing_feed_urls: &[String],
+    known_urls: &[String],
 ) -> Result<Vec<Suggestion>> {
     let start = discover::normalize_input(site_url)
         .ok_or_else(|| Error::Feed("that doesn't look like a web address".into()))?;
-
-    // Get the HTML of the site
-    let body = fetcher.fetch_html(start.as_str()).await?;
-    let base = url::Url::parse(site_url).unwrap_or(start);
-
-    // Find feed links in the HTML
+    let (final_url, body) = fetcher.fetch_page(start.as_str()).await?;
+    let base = Url::parse(&final_url).unwrap_or(start);
     let mut candidates = discover::feed_links(&body, &base);
-
-    // If no links found, try common paths
     if candidates.is_empty() {
         candidates = discover::common_candidates(&base);
     }
 
-    // Filter out existing feed URLs and validate each candidate
-    let mut suggestions = Vec::new();
-    let existing_set: std::collections::HashSet<_> = existing_feed_urls.iter().collect();
-
-    for candidate in candidates {
-        // Skip if already exists
-        if existing_set.contains(&candidate.url) {
-            continue;
-        }
-
-        // Try to fetch and validate the candidate - ignore errors gracefully
-        if let Ok(Some(suggestion)) = fetcher.validate_feed(&candidate.url).await {
-            // Check again against existing (URL might have been normalized)
-            if !existing_set.contains(&suggestion.url) {
-                suggestions.push(suggestion);
-            }
-        }
-    }
-
-    Ok(suggestions)
-}
-
-/// Suggest Feeds from a Feed's site URL using only the feed_links discovery (no network validation).
-/// This is faster but less accurate - it doesn't verify that the discovered URLs are actually valid Feeds.
-/// Used when we want to show suggestions quickly from the context menu.
-pub async fn suggest_from_site_url_fast(
-    fetcher: &Fetcher,
-    site_url: &str,
-    existing_feed_urls: &[String],
-) -> Result<Vec<Candidate>> {
-    let start = discover::normalize_input(site_url)
-        .ok_or_else(|| Error::Feed("that doesn't look like a web address".into()))?;
-
-    // Get the HTML of the site
-    let body = fetcher.fetch_html(start.as_str()).await?;
-    let base = url::Url::parse(site_url).unwrap_or(start);
-
-    // Find feed links in the HTML
-    let mut candidates = discover::feed_links(&body, &base);
-
-    // If no links found, try common paths
-    if candidates.is_empty() {
-        candidates = discover::common_candidates(&base);
-    }
-
-    // Filter out existing feed URLs
-    let existing_set: std::collections::HashSet<_> = existing_feed_urls.iter().collect();
-    let filtered: Vec<Candidate> = candidates
+    let known: HashSet<String> = known_urls.iter().map(|u| url_key(u)).collect();
+    let candidates: Vec<_> = candidates
         .into_iter()
-        .filter(|c| !existing_set.contains(&c.url))
+        .filter(|c| !known.contains(&url_key(&c.url)))
+        .take(MAX_CANDIDATES)
         .collect();
+    let checked =
+        futures::future::join_all(candidates.iter().map(|c| fetcher.validate_feed(&c.url))).await;
 
-    Ok(filtered)
-}
-
-/// Candidate URLs from Assistant suggestions that need verification.
-pub async fn verify_candidates(
-    fetcher: &Fetcher,
-    candidate_urls: &[String],
-    existing_feed_urls: &[String],
-) -> Result<Vec<Suggestion>> {
-    let existing_set: std::collections::HashSet<_> = existing_feed_urls.iter().collect();
+    let mut seen = HashSet::new();
     let mut suggestions = Vec::new();
-
-    for url in candidate_urls {
-        // Skip if already exists
-        if existing_set.contains(url) {
+    for (candidate, result) in candidates.into_iter().zip(checked) {
+        // A candidate that fails or isn't a Feed is simply not offered.
+        let Ok(Some(found)) = result else { continue };
+        let key = url_key(&found.url);
+        // A redirect can land on a followed Feed, or two links on the same Feed.
+        if known.contains(&key) || !seen.insert(key) {
             continue;
         }
-
-        // Try to fetch and validate - ignore errors gracefully
-        if let Ok(Some(suggestion)) = fetcher.validate_feed(url).await {
-            // Only add if not already in existing
-            if !existing_set.contains(&suggestion.url) {
-                suggestions.push(suggestion);
-            }
-        }
+        suggestions.push(Suggestion {
+            url: found.url,
+            title: candidate
+                .title
+                .filter(|t| !t.trim().is_empty())
+                .unwrap_or(found.title),
+        });
     }
-
     Ok(suggestions)
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::library::DIR_NAME;
     use std::io::{Read, Write};
     use std::net::TcpListener;
 
     const RSS: &str = r#"<?xml version="1.0"?><rss version="2.0"><channel><title>Site</title><link>http://x/</link><item><title>One</title><guid>1</guid></item></channel></rss>"#;
 
-    /// Serves `(path, content_type, body)` routes on localhost; unknown paths get 404.
+    /// Serves `(path, status, content_type, body)` routes on localhost; unknown paths get 404.
     fn serve(routes: Vec<(&'static str, &'static str, String)>) -> String {
         let listener = TcpListener::bind("127.0.0.1:0").unwrap();
         let base = format!("http://{}", listener.local_addr().unwrap());
@@ -152,96 +172,141 @@ mod tests {
         Fetcher::new("media://localhost/").unwrap()
     }
 
-    #[tokio::test]
-    async fn suggests_feeds_from_site_with_alternate_links() {
-        let page = r#"<head><link rel="alternate" type="application/rss+xml" title="Posts" href="/feed.xml">
+    const TWO_FEEDS: &str = r#"<head><link rel="alternate" type="application/rss+xml" title="Posts" href="/feed.xml">
                <link rel="alternate" type="application/atom+xml" title="Comments" href="/atom.xml"></head>"#;
+
+    #[tokio::test]
+    async fn suggests_the_feeds_a_site_advertises() {
         let base = serve(vec![
-            ("/", "text/html", page.into()),
+            ("/", "text/html", TWO_FEEDS.into()),
             ("/feed.xml", "application/rss+xml", RSS.into()),
             ("/atom.xml", "application/rss+xml", RSS.into()),
         ]);
-
-        let fetcher = fetcher();
-        let suggestions = suggest_from_site_url(&fetcher, &base, &[]).await.unwrap();
-
-        assert_eq!(suggestions.len(), 2);
-        let urls: Vec<_> = suggestions.iter().map(|s| &s.url).collect();
-        assert!(urls.iter().any(|u| u.contains("feed.xml")));
-        assert!(urls.iter().any(|u| u.contains("atom.xml")));
+        let suggestions = suggest_feeds(&fetcher(), &base, &[]).await.unwrap();
+        assert_eq!(
+            suggestions,
+            vec![
+                Suggestion {
+                    url: format!("{base}/feed.xml"),
+                    title: "Posts".into()
+                },
+                Suggestion {
+                    url: format!("{base}/atom.xml"),
+                    title: "Comments".into()
+                },
+            ]
+        );
     }
 
     #[tokio::test]
-    async fn filters_out_existing_feeds() {
-        let page = r#"<head><link rel="alternate" type="application/rss+xml" title="Posts" href="/feed.xml">
-               <link rel="alternate" type="application/atom+xml" title="Comments" href="/atom.xml"></head>"#;
+    async fn leaves_out_feeds_the_library_follows_even_spelled_differently() {
         let base = serve(vec![
-            ("/", "text/html", page.into()),
+            ("/", "text/html", TWO_FEEDS.into()),
             ("/feed.xml", "application/rss+xml", RSS.into()),
             ("/atom.xml", "application/rss+xml", RSS.into()),
         ]);
-
-        let fetcher = fetcher();
-        let existing = vec![format!("{base}/feed.xml")];
-        let suggestions = suggest_from_site_url(&fetcher, &base, &existing)
-            .await
-            .unwrap();
-
+        // Followed as https with a trailing slash; the site links it as http without one.
+        let known = vec![format!("{}/feed.xml/", base.replace("http://", "https://"))];
+        let suggestions = suggest_feeds(&fetcher(), &base, &known).await.unwrap();
         assert_eq!(suggestions.len(), 1);
-        assert!(suggestions[0].url.contains("atom.xml"));
+        assert!(suggestions[0].url.ends_with("/atom.xml"));
     }
 
+    // Bug (0.6.0): the UI used a "fast" path that offered every common Feed path unvalidated,
+    // so a site without Feed links produced a list of 404s to "follow".
     #[tokio::test]
-    async fn fast_suggest_returns_candidates_without_validation() {
-        let page = r#"<head><link rel="alternate" type="application/rss+xml" title="Posts" href="/feed.xml">
-               <link rel="alternate" type="application/atom+xml" href="/atom.xml"></head>"#;
-        let base = serve(vec![("/", "text/html", page.into())]);
-
-        let fetcher = fetcher();
-        let candidates = suggest_from_site_url_fast(&fetcher, &base, &[])
-            .await
-            .unwrap();
-
-        assert_eq!(candidates.len(), 2);
-        assert!(candidates.iter().any(|c| c.url.contains("feed.xml")));
-        assert!(candidates.iter().any(|c| c.url.contains("atom.xml")));
-    }
-
-    #[tokio::test]
-    async fn verify_candidates_filters_and_validates() {
+    async fn offers_only_common_paths_that_are_real_feeds() {
         let base = serve(vec![
-            ("/valid.xml", "application/rss+xml", RSS.into()),
-            ("/invalid.xml", "text/html", "<html>nope</html>".into()),
+            (
+                "/",
+                "text/html",
+                "<html><body>No links</body></html>".into(),
+            ),
+            ("/feed", "application/rss+xml", RSS.into()),
         ]);
-
-        let fetcher = fetcher();
-        let candidate_urls = vec![
-            format!("{base}/valid.xml"),
-            format!("{base}/invalid.xml"),
-            format!("{base}/nonexistent.xml"),
-        ];
-
-        let suggestions = verify_candidates(&fetcher, &candidate_urls, &[])
-            .await
-            .unwrap();
-
-        assert_eq!(suggestions.len(), 1);
-        assert!(suggestions[0].url.contains("valid.xml"));
+        let suggestions = suggest_feeds(&fetcher(), &base, &[]).await.unwrap();
+        assert_eq!(
+            suggestions,
+            vec![Suggestion {
+                url: format!("{base}/feed"),
+                title: "Site".into()
+            }]
+        );
     }
 
     #[tokio::test]
-    async fn empty_site_returns_empty_suggestions() {
-        let base = serve(vec![(
-            "/",
-            "text/html",
-            "<html><body>No feeds here</body></html>".into(),
-        )]);
+    async fn drops_links_that_are_not_feeds() {
+        let page = r#"<head><link rel="alternate" type="application/rss+xml" title="Posts" href="/feed.xml">
+               <link rel="alternate" type="application/rss+xml" title="Broken" href="/gone.xml"></head>"#;
+        let base = serve(vec![
+            ("/", "text/html", page.into()),
+            ("/feed.xml", "application/rss+xml", RSS.into()),
+        ]);
+        let suggestions = suggest_feeds(&fetcher(), &base, &[]).await.unwrap();
+        assert_eq!(suggestions.len(), 1);
+        assert_eq!(suggestions[0].title, "Posts");
+    }
 
-        let fetcher = fetcher();
-        let result = suggest_from_site_url(&fetcher, &base, &[]).await;
-        // Should return empty vec or error (if common paths fail)
-        assert!(result.is_ok());
-        let suggestions = result.unwrap();
-        assert_eq!(suggestions.len(), 0);
+    #[tokio::test]
+    async fn a_site_without_feeds_gives_no_suggestions() {
+        let base = serve(vec![("/", "text/html", "<html>nothing</html>".into())]);
+        assert!(
+            suggest_feeds(&fetcher(), &base, &[])
+                .await
+                .unwrap()
+                .is_empty()
+        );
+    }
+
+    #[tokio::test]
+    async fn an_unreachable_site_is_an_error_not_an_empty_list() {
+        let base = serve(vec![]);
+        assert!(suggest_feeds(&fetcher(), &base, &[]).await.is_err());
+    }
+
+    fn library_with(feeds: &[(&str, Option<&str>)]) -> (tempfile::TempDir, Library) {
+        let root = tempfile::tempdir().unwrap();
+        let library = Library::create(&root.path().join(DIR_NAME)).unwrap();
+        for (url, site) in feeds {
+            library.add_feed(url, url, *site, None).unwrap();
+        }
+        (root, library)
+    }
+
+    // Bug (0.6.0): the UI compared candidates against the Feeds' *site* URLs, so the Feed you
+    // asked about was offered back to you. The Library now supplies its Feed URLs itself.
+    #[test]
+    fn the_source_knows_every_followed_feed_url() {
+        let (_root, library) = library_with(&[
+            ("https://a.example/feed.xml", Some("https://a.example/")),
+            ("https://b.example/rss", None),
+        ]);
+        let source = library.suggestion_source(1).unwrap();
+        assert_eq!(source.site_url, "https://a.example/");
+        let mut known = source.known_urls;
+        known.sort();
+        assert_eq!(
+            known,
+            vec!["https://a.example/feed.xml", "https://b.example/rss"]
+        );
+    }
+
+    // Bug (0.6.0): a Feed without a site URL failed with "doesn't look like a web address".
+    #[test]
+    fn a_feed_without_a_site_url_looks_at_its_own_host() {
+        let (_root, library) = library_with(&[("https://b.example/blog/rss", None)]);
+        assert_eq!(
+            library.suggestion_source(1).unwrap().site_url,
+            "https://b.example/"
+        );
+    }
+
+    #[test]
+    fn an_unknown_feed_is_not_found() {
+        let (_root, library) = library_with(&[]);
+        assert!(matches!(
+            library.suggestion_source(42),
+            Err(Error::NotFound)
+        ));
     }
 }

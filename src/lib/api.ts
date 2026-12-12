@@ -245,6 +245,7 @@ export type Discovery =
   | { kind: 'found'; url: string; title: string; siteUrl: string | null }
   | { kind: 'choose'; candidates: FeedCandidate[] };
 
+/** A validated Feed the Library doesn't follow yet (Suggest Feeds, #152). */
 export interface Suggestion {
   url: string;
   title: string;
@@ -382,15 +383,8 @@ export const api = {
   close: () => invoke<void>('library_close'),
   importOpml: (path: string) => invoke<ImportSummary>('import_opml', { path }),
   discoverFeed: (input: string) => invoke<Discovery>('discover_feed', { input }),
-  /** Suggest Feeds from a Feed's site URL (issue #152). */
-  suggestFeeds: (siteUrl: string, existingFeedUrls: string[]) =>
-    invoke<Suggestion[]>('suggest_feeds', { siteUrl, existingFeedUrls }),
-  /** Fast version that returns candidates without full validation. */
-  suggestFeedsFast: (siteUrl: string, existingFeedUrls: string[]) =>
-    invoke<FeedCandidate[]>('suggest_feeds_fast', { siteUrl, existingFeedUrls }),
-  /** Verify Assistant-suggested URLs and return only valid Feeds. */
-  verifyFeedCandidates: (candidateUrls: string[], existingFeedUrls: string[]) =>
-    invoke<Suggestion[]>('verify_feed_candidates', { candidateUrls, existingFeedUrls }),
+  /** Validated Feeds on a followed Feed's site that the Library doesn't follow yet (#152). */
+  suggestFeeds: (feedId: number) => invoke<Suggestion[]>('suggest_feeds', { feedId }),
   addFeed: (url: string, title: string, siteUrl: string | null, folderId: number | null) =>
     invoke<AddOutcome>('add_feed', { url, title, siteUrl, folderId }),
   renameFeed: (id: number, title: string) => invoke<void>('rename_feed', { id, title }),

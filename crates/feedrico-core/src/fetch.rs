@@ -5,19 +5,12 @@ use std::time::Duration;
 
 use reqwest::StatusCode;
 use reqwest::header::{CONTENT_TYPE, ETAG, IF_MODIFIED_SINCE, IF_NONE_MATCH, LAST_MODIFIED};
-use serde::Serialize;
 
 use crate::discover::{self, Candidate};
 use crate::feeds::{FeedToFetch, FetchResult};
+use crate::suggest::Suggestion;
 use crate::update::{self, UpdateStatus};
 use crate::{Error, Result, parse};
-
-/// A Feed suggestion: the URL and title found via discovery.
-#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
-pub struct Suggestion {
-    pub url: String,
-    pub title: String,
-}
 
 const USER_AGENT: &str = concat!(
     "Feedrico/",
@@ -82,14 +75,13 @@ impl Fetcher {
         &self.client
     }
 
-    /// Fetches HTML content from a URL. Used for feed discovery.
-    pub async fn fetch_html(&self, url: &str) -> Result<Vec<u8>> {
-        let (_, body) = self.get_body(url).await?;
-        Ok(body)
+    /// Fetches a page for Feed suggestions: its final URL (after redirects) and its body.
+    pub(crate) async fn fetch_page(&self, url: &str) -> Result<(String, Vec<u8>)> {
+        self.get_body(url).await
     }
 
-    /// Validates a URL as a Feed and returns its title. Returns None if not a valid Feed.
-    pub async fn validate_feed(&self, url: &str) -> Result<Option<Suggestion>> {
+    /// Validates a URL as a Feed and returns its final URL and title. `None` if it isn't one.
+    pub(crate) async fn validate_feed(&self, url: &str) -> Result<Option<Suggestion>> {
         let (final_url, body) = self.get_body(url).await?;
         if let Some((Discovery::Found { url, title, .. }, _)) =
             self.validate_bytes(&body, &final_url).await

@@ -6,7 +6,6 @@
   import { panes } from '../pane-state.svelte';
   import { app } from '../state.svelte';
   import Dialog from '../ui/Dialog.svelte';
-  import FeedSuggestions from './FeedSuggestions.svelte';
   import Input from '../ui/Input.svelte';
   import { formatShortcut, type ShortcutId } from '../shortcuts';
   import Icon, { type IconName } from './Icon.svelte';
@@ -45,7 +44,6 @@
       ...(app.brokenFeeds.length
         ? [{ id: 'action:brokenFeeds', group: 'action' as const, icon: 'warning' as const, label: `Broken Feeds (${app.brokenFeeds.length})…`, run: () => (app.brokenFeedsOpen = true) }]
         : []),
-      { id: 'action:libraryHealth', group: 'action', icon: 'library', label: 'Library Health…', run: () => (app.libraryHealthOpen = true) },
       { id: 'action:markAllRead', group: 'action', icon: 'check', label: 'Mark all as read', shortcut: 'markAllRead', run: () => void app.markAllRead() },
       // Saving to Ferrico needs an open Article with a web link.
       ...(app.article?.url
@@ -78,31 +76,21 @@
             },
           ]
         : []),
-      // Feed suggestions: same-site discovery for the selected Feed (issue #152).
+      // Suggest Feeds (#152): same-site discovery for the selected Feed.
       ...(app.selection.kind === 'feed'
         ? [
             {
               id: 'action:suggestFeeds',
               group: 'action' as const,
               icon: 'plus' as const,
-              label: 'Suggest Feeds from this Feed\'s site…',
+              label: 'Suggest Feeds from this Feed’s website…',
               run: () => {
-                const selection = app.selection;
-                if (selection.kind !== 'feed') return;
-                const feed = app.sidebar?.feeds.find((f) => f.id === selection.id) ??
-                  app.sidebar?.folders.flatMap((f) => f.feeds).find((f) => f.id === selection.id);
-                if (feed) {
-                  feedSuggestions.start({
-                    kind: 'feed',
-                    id: feed.id,
-                    title: feed.title,
-                    siteUrl: feed.siteUrl ?? '',
-                  });
-                }
+                if (app.selection.kind === 'feed') void feedSuggestions.start(app.selection.id);
               },
             },
           ]
         : []),
+      { id: 'action:libraryHealth', group: 'action', icon: 'library', label: 'Library Health…', run: () => (app.libraryHealthOpen = true) },
     ];
   }
 
@@ -217,8 +205,6 @@
     {/each}
   </div>
 </Dialog>
-
-<FeedSuggestions />
 
 <style>
   /* Passed through to the Dialog component's element, so it must be global. */
