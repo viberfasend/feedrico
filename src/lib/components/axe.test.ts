@@ -92,6 +92,7 @@ const mockApi = {
     },
   ]),
   emptyFolders: vi.fn(async () => [{ id: 9, name: 'Later', position: 3 }]),
+  suggestFeeds: vi.fn(async () => [{ url: 'https://blog.rust-lang.org/inside-rust/feed.xml', title: 'Inside Rust' }]),
   openExternal: vi.fn(async () => {}),
   appVersion: vi.fn(async () => '0.1.0'),
   checkForUpdates: vi.fn(),
@@ -316,6 +317,19 @@ describe('axe over every screen state', () => {
     flushSync();
     await expectNoViolations('library health confirmation');
     app.libraryHealthOpen = false;
+  });
+
+  it('has no violations with the Suggest Feeds dialog running and with results', async () => {
+    const { feedSuggestions } = await import('../feed-suggestions.svelte');
+    await mountReady('list');
+    void feedSuggestions.start(5);
+    flushSync();
+    await expectNoViolations('suggest feeds, running');
+    await settle();
+    flushSync();
+    expect(document.querySelector('.feed-suggestions-dialog')?.textContent).toContain('Inside Rust');
+    await expectNoViolations('suggest feeds, results');
+    feedSuggestions.reset();
   });
 
   it('has no violations with the Assistant View panel open while running, done and failed', async () => {

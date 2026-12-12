@@ -6,6 +6,7 @@
   import BrokenFeeds from './lib/components/BrokenFeeds.svelte';
   import CommandPalette from './lib/components/CommandPalette.svelte';
   import LibraryHealth from './lib/components/LibraryHealth.svelte';
+  import FeedSuggestions from './lib/components/FeedSuggestions.svelte';
   import Reader from './lib/components/Reader.svelte';
   import Settings from './lib/components/Settings.svelte';
   import Sidebar from './lib/components/Sidebar.svelte';
@@ -247,6 +248,7 @@
   <LibraryHealth />
 {/if}
 {#if !showGallery}
+  <FeedSuggestions />
   <CommandPalette bind:open={app.paletteOpen} />
   <Toasts />
 {/if}

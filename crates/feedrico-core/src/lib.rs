@@ -30,7 +30,7 @@ pub use error::{Error, Result};
 pub use export::{Export, ExportProgress};
 pub use feeds::{AddOutcome, FeedToFetch, FetchResult, FolderFeedNames, ImportSummary, Sidebar};
 pub use ferrico::{SaveBookmarkInput, SaveError, SavedBookmark};
-pub use fetch::{Discovery, Fetcher, Suggestion};
+pub use fetch::{Discovery, Fetcher};
 pub use health::{DEFAULT_STALE_SECONDS, EmptyFolder, FeedHealth};
 pub use library::{Library, OpenOptions, Status};
 pub use lock::LockInfo;
@@ -39,6 +39,7 @@ pub use settings::{
     AppearanceSettings, ButtonLabels, Density, Layout, Layouts, ReaderFontFamily, ReaderSettings,
     RefreshSettings, Settings, Theme, UnreadCounts,
 };
+pub use suggest::{Suggestion, SuggestionSource};
 pub use update::UpdateStatus;
 
 /// The newest Library format this build can read and write.
