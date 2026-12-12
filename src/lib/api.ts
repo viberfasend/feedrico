@@ -341,10 +341,11 @@ export interface FeedHealth {
   favicon: string | null;
 }
 
-/** An empty Folder for the health dialog. */
+/** An empty Folder for the health dialog; `position` lets an undo put it back in place. */
 export interface EmptyFolder {
   id: number;
   name: string;
+  position: number;
 }
 
 /** Staleness check result for a Feed. */
@@ -414,8 +415,9 @@ export const api = {
   feedHealth: () => invoke<FeedHealth[]>('feed_health'),
   /** Get all empty Folders. */
   emptyFolders: () => invoke<EmptyFolder[]>('empty_folders'),
-  /** Remove all empty Folders; returns the ids of removed Folders. */
-  removeEmptyFolders: () => invoke<number[]>('remove_empty_folders'),
+  /** Removes every empty Folder in one step; returns them for `restoreFolders` (undo). */
+  removeEmptyFolders: () => invoke<EmptyFolder[]>('remove_empty_folders'),
+  restoreFolders: (folders: EmptyFolder[]) => invoke<void>('restore_folders', { folders }),
   exportOpml: (path: string) => invoke<void>('export_opml', { path }),
   exportLibrary: (path: string) => invoke<void>('export_library', { path }),
   onExportProgress: (cb: (p: ExportProgress) => void): Promise<UnlistenFn> =>

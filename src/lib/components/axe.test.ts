@@ -84,6 +84,14 @@ const mockApi = {
   setRead: vi.fn(async () => {}),
   articleIndex: vi.fn(async (_q: ListQuery, id: number) => (id <= 4 ? id - 1 : null)),
   deleteFolder: vi.fn(async () => {}),
+  feedHealth: vi.fn(async () => [
+    {
+      id: 5, title: 'Rust Blog', folderId: 2, folderName: 'Tech', lastSuccessAt: 1_700_000_000,
+      newestArticleDate: 1_600_000_000, articleCount: 3, isBroken: false, lastError: null,
+      siteUrl: 'https://blog.rust-lang.org', unread: 0, favicon: null,
+    },
+  ]),
+  emptyFolders: vi.fn(async () => [{ id: 9, name: 'Later', position: 3 }]),
   openExternal: vi.fn(async () => {}),
   appVersion: vi.fn(async () => '0.1.0'),
   checkForUpdates: vi.fn(),
@@ -292,6 +300,22 @@ describe('axe over every screen state', () => {
     flushSync();
     await expectNoViolations('broken feeds confirmation');
     app.brokenFeedsOpen = false;
+  });
+
+  it('has no violations with the Library Health dialog on each tab, and while confirming', async () => {
+    await mountReady('list');
+    app.libraryHealthOpen = true;
+    for (let i = 0; i < 3; i++) {
+      await settle();
+      flushSync();
+    }
+    expect(document.querySelector('.library-health-dialog')).not.toBeNull();
+    await expectNoViolations('library health, stale tab');
+    document.querySelector<HTMLButtonElement>('[aria-label="Unsubscribe from Rust Blog"]')!.click();
+    await settle();
+    flushSync();
+    await expectNoViolations('library health confirmation');
+    app.libraryHealthOpen = false;
   });
 
   it('has no violations with the Assistant View panel open while running, done and failed', async () => {

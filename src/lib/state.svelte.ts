@@ -464,19 +464,40 @@ export class AppState {
     }
   }
 
-  // Library Health API methods (issue #153)
-  async feedHealth() {
-    return await api.feedHealth();
+  // ---- Library Health (#153) ------------------------------------------------------------
+
+  feedHealth() {
+    return api.feedHealth();
   }
 
-  async emptyFolders() {
-    return await api.emptyFolders();
+  emptyFolders() {
+    return api.emptyFolders();
   }
 
-  async removeEmptyFolders() {
-    const removed = await api.removeEmptyFolders();
-    await this.loadSidebar();
-    return removed;
+  /**
+   * Removes every empty Folder in one step, with an Undo toast. Feeds are never touched.
+   * `after` runs after the removal and after an undo, so a dialog can reload.
+   */
+  async removeEmptyFolders(after?: () => unknown) {
+    try {
+      const removed = await api.removeEmptyFolders();
+      await this.loadSidebar();
+      await after?.();
+      if (removed.length === 0) return;
+      this.notify(`Removed ${removed.length === 1 ? '1 empty Folder' : `${removed.length} empty Folders`}`, {
+        label: 'Undo',
+        run: () =>
+          void this.manage(
+            () => api.restoreFolders(removed),
+            async () => {
+              await after?.();
+              this.notify(removed.length === 1 ? 'Folder restored' : 'Folders restored');
+            },
+          ),
+      });
+    } catch (e) {
+      this.notify(`Couldn’t remove empty Folders: ${errorMessage(e)}`);
+    }
   }
 
   async exportOpml(path: string) {

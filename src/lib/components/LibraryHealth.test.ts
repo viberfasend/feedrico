@@ -1,0 +1,227 @@
+// @vitest-environment happy-dom
+// Library Health (#153): stale Feeds, Feeds without Articles and empty Folders, each in its own
+// tab with its own actions. Feed actions (Retry, Unsubscribe) never touch Folders; removing
+// empty Folders never touches Feeds and is one undoable step. Bugs from 0.6.0 are named above
+// their tests.
+import { flushSync, mount, unmount } from 'svelte';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import type { EmptyFolder, FeedHealth, ListQuery, Sidebar } from '../api';
+
+const DAY = 24 * 60 * 60;
+const now = Math.floor(Date.now() / 1000);
+
+const health = (id: number, title: string, extra: Partial<FeedHealth> = {}): FeedHealth => ({
+  id,
+  title,
+  folderId: null,
+  folderName: null,
+  lastSuccessAt: now - DAY,
+  newestArticleDate: now - DAY,
+  articleCount: 10,
+  isBroken: false,
+  lastError: null,
+  siteUrl: `https://${id}.example`,
+  unread: 0,
+  favicon: null,
+  ...extra,
+});
+
+const feeds = (): FeedHealth[] => [
+  health(1, 'Fresh Feed'),
+  // Folder ids 2 and 3 are also Feed ids here, as in a real Library: ids are per table.
+  health(2, 'Old Blog', { newestArticleDate: now - 400 * DAY, folderId: 9, folderName: 'Tech' }),
+  health(3, 'Silent Podcast', { articleCount: 0, newestArticleDate: null }),
+];
+const folders = (): EmptyFolder[] => [
+  { id: 2, name: 'Archive', position: 4 },
+  { id: 3, name: 'Later', position: 5 },
+];
+
+const emptySidebar = (): Sidebar => ({ allUnread: 0, starred: 0, today: 0, folders: [], feeds: [] });
+
+const mockApi = {
+  startup: vi.fn(async () => ({ kind: 'welcome', defaultPath: '' })),
+  recentLibraries: vi.fn(async () => [] as string[]),
+  onRefreshProgress: vi.fn(async () => () => {}),
+  onMediaCached: vi.fn(async () => () => {}),
+  onArticlesPruned: vi.fn(async () => () => {}),
+  onFerricoExportProgress: vi.fn(async () => () => {}),
+  count: vi.fn(async (_q: ListQuery) => 0),
+  list: vi.fn(async (_q: ListQuery, _o: number, _l: number) => []),
+  refresh: vi.fn(async () => true),
+  sidebar: vi.fn(async (): Promise<Sidebar> => emptySidebar()),
+  info: vi.fn(async () => ({ path: '/lib', name: 'Lib', formatVersion: 3, feedCount: 3, portable: false })),
+  feedHealth: vi.fn(async () => feeds()),
+  emptyFolders: vi.fn(async () => folders()),
+  removeEmptyFolders: vi.fn(async () => folders()),
+  restoreFolders: vi.fn(async (_f: EmptyFolder[]) => {}),
+  unsubscribeFeeds: vi.fn(async (ids: number[]) => ids.length),
+  retryFeed: vi.fn(async (_id: number) => ({ error: null as string | null, newArticles: 0 })),
+  openExternal: vi.fn(async (_url: string) => {}),
+};
+
+vi.mock('../api', async (importOriginal) => ({
+  ...(await importOriginal<typeof import('../api')>()),
+  api: mockApi,
+}));
+
+const { app } = await import('../state.svelte');
+const { default: App } = await import('../../App.svelte');
+
+const settle = () => new Promise((resolve) => setTimeout(resolve, 0));
+const flush = async () => {
+  for (let i = 0; i < 3; i++) {
+    flushSync();
+    await settle();
+  }
+  flushSync();
+};
+const dialog = () => document.querySelector('.library-health-dialog');
+const text = () => dialog()?.textContent?.replace(/\s+/g, ' ') ?? '';
+const buttons = () => [...document.querySelectorAll<HTMLButtonElement>('.library-health-dialog button')];
+const button = (name: string) =>
+  buttons().find((b) => b.getAttribute('aria-label') === name || b.textContent?.trim() === name);
+const tab = (label: string) =>
+  [...document.querySelectorAll<HTMLButtonElement>('.library-health-dialog [role="tab"]')].find((t) =>
+    t.textContent?.startsWith(label),
+  );
+const toasts = () => app.toasts.map((t) => t.message);
+
+async function openTab(label: string) {
+  const t = tab(label);
+  expect(t, `tab ${label}`).toBeDefined();
+  t!.dispatchEvent(new PointerEvent('pointerdown', { bubbles: true, button: 0 }));
+  t!.click();
+  await flush();
+}
+
+let mounted: ReturnType<typeof mount> | null = null;
+
+async function openDialog() {
+  mounted = mount(App, { target: document.body });
+  await settle();
+  app.phase = 'ready';
+  app.sidebar = emptySidebar();
+  app.libraryHealthOpen = true;
+  await flush();
+  expect(dialog(), 'dialog is open').not.toBeNull();
+}
+
+beforeEach(() => {
+  vi.clearAllMocks();
+  app.toasts = [];
+  app.libraryHealthOpen = false;
+  app.selection = { kind: 'allUnread' };
+  app.selectedIndex = null;
+});
+
+afterEach(() => {
+  if (mounted) void unmount(mounted);
+  mounted = null;
+  app.libraryHealthOpen = false;
+  document.body.innerHTML = '';
+});
+
+describe('Library Health', () => {
+  it('puts stale Feeds, Feeds without Articles and empty Folders in their own tabs', async () => {
+    await openDialog();
+    expect(tab('Stale Feeds (1)')).toBeDefined();
+    expect(tab('No Articles (1)')).toBeDefined();
+    expect(tab('Empty Folders (2)')).toBeDefined();
+    // The first tab lists only the stale Feed, with when it last published.
+    expect(text()).toContain('Old Blog');
+    expect(text()).not.toContain('Fresh Feed');
+    expect(text()).not.toContain('Silent Podcast');
+  });
+
+  // Bug (0.6.0): the stale Feed's newest Article Date was labelled "oldest".
+  it('says when a stale Feed last published', async () => {
+    await openDialog();
+    expect(text()).toMatch(/last Article \d/);
+    expect(text()).not.toContain('oldest');
+  });
+
+  // Bug (0.6.0): "Remove All Empty Folders…" opened the *unsubscribe* confirmation with the
+  // Folders' ids and called unsubscribe_feeds with them: the empty Folders stayed, and any
+  // Feed whose id matched a Folder's id was unsubscribed with all its Articles.
+  it('removes empty Folders without ever unsubscribing a Feed', async () => {
+    await openDialog();
+    await openTab('Empty Folders');
+    expect(text()).toContain('Archive');
+    expect(text()).toContain('Later');
+    button('Remove 2 empty Folders')!.click();
+    await flush();
+    // The confirm step of old must not appear; Undo makes this safe.
+    if (button('Unsubscribe from 2 Folders')) button('Unsubscribe from 2 Folders')!.click();
+    await flush();
+    expect(mockApi.unsubscribeFeeds).not.toHaveBeenCalled();
+    expect(mockApi.removeEmptyFolders).toHaveBeenCalledTimes(1);
+    expect(toasts()).toContain('Removed 2 empty Folders');
+  });
+
+  // Bug (0.6.0): the toast's Undo only reloaded the dialog; the Folders stayed gone.
+  it('undoes removing empty Folders', async () => {
+    await openDialog();
+    await openTab('Empty Folders');
+    button('Remove 2 empty Folders')!.click();
+    await flush();
+    const toast = app.toasts.find((t) => t.message === 'Removed 2 empty Folders');
+    expect(toast?.action?.label).toBe('Undo');
+    toast!.action!.run();
+    await flush();
+    expect(mockApi.restoreFolders).toHaveBeenCalledWith(folders());
+  });
+
+  it('unsubscribes one Feed after naming it, and says so', async () => {
+    await openDialog();
+    button('Unsubscribe from Old Blog')!.click();
+    await flush();
+    expect(text()).toContain('Unsubscribe from Old Blog?');
+    button('Unsubscribe')!.click();
+    await flush();
+    expect(mockApi.unsubscribeFeeds).toHaveBeenCalledWith([2]);
+    expect(mockApi.removeEmptyFolders).not.toHaveBeenCalled();
+    expect(toasts()).toContain('Unsubscribed from Old Blog');
+    expect(mockApi.feedHealth.mock.calls.length, 'reloaded').toBeGreaterThan(1);
+  });
+
+  it('unsubscribes from every Feed of a tab after naming the count', async () => {
+    mockApi.feedHealth.mockResolvedValueOnce([
+      ...feeds(),
+      health(4, 'Older Blog', { newestArticleDate: now - 500 * DAY }),
+    ]);
+    await openDialog();
+    button('Unsubscribe from all 2 stale Feeds…')!.click();
+    await flush();
+    expect(text()).toContain('Unsubscribe from 2 Feeds?');
+    button('Unsubscribe')!.click();
+    await flush();
+    expect(mockApi.unsubscribeFeeds).toHaveBeenCalledWith([2, 4]);
+  });
+
+  it('says the result of Retry as a toast', async () => {
+    mockApi.retryFeed.mockResolvedValueOnce({ error: 'HTTP 404', newArticles: 0 });
+    await openDialog();
+    button('Retry Old Blog now')!.click();
+    await flush();
+    expect(toasts()).toContain('Old Blog still fails: HTTP 404');
+  });
+
+  it('lets the stale threshold be chosen', async () => {
+    await openDialog();
+    const select = document.querySelector<HTMLSelectElement>('.library-health-dialog select')!;
+    select.value = String(2 * 365 * DAY);
+    select.dispatchEvent(new Event('change', { bubbles: true }));
+    await flush();
+    expect(tab('Stale Feeds (0)')).toBeDefined();
+  });
+
+  // Bug (0.6.0): an all-clear Library closed the dialog the moment it opened.
+  it('stays open and says so when there is nothing to tidy', async () => {
+    mockApi.feedHealth.mockResolvedValueOnce([health(1, 'Fresh Feed')]);
+    mockApi.emptyFolders.mockResolvedValueOnce([]);
+    await openDialog();
+    expect(dialog()).not.toBeNull();
+    expect(text()).toContain('Nothing to tidy up');
+  });
+});

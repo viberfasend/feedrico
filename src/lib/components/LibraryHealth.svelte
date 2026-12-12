@@ -1,94 +1,85 @@
 <script lang="ts">
-  // Library Health dialog (issue #153): lists stale Feeds, Feeds with zero Articles, and
-  // empty Folders. Modeled on BrokenFeeds.svelte. Rows are virtualized.
-  import { SvelteSet } from 'svelte/reactivity';
+  // Library Health (#153): what makes a big Library heavy without helping. Three kinds, each in
+  // its own tab with only the actions that fit it:
+  // - Stale Feeds: still followed, but nothing new for longer than the chosen threshold.
+  // - No Articles: Feeds that never delivered an Article.
+  // - Empty Folders: Folders without Feeds. Removing them never touches a Feed and can be undone.
+  // Feed actions (Open website, Retry, Unsubscribe) work on Feeds only. Listing makes no requests.
+  // Feed rows are virtualized: an Archivist may have hundreds of stale Feeds.
   import { app } from '../state.svelte';
   import { tokens } from '../tokens/runtime.svelte';
-  import { DEFAULT_STALE_SECONDS, classifyStaleness, type FeedHealth, type EmptyFolder } from '../api';
+  import { shortDate } from '../format';
+  import { DEFAULT_STALE_SECONDS, classifyStaleness, type EmptyFolder, type FeedHealth } from '../api';
+  import { SvelteSet } from 'svelte/reactivity';
+  import ActionButton from '../ui/ActionButton.svelte';
   import Button from '../ui/Button.svelte';
   import Dialog from '../ui/Dialog.svelte';
-  import ActionButton from '../ui/ActionButton.svelte';
+  import Select from '../ui/Select.svelte';
+  import Tabs from '../ui/Tabs.svelte';
   import FeedIcon from './FeedIcon.svelte';
 
-  const OVERSCAN = 6;
-  const rowHeight = $derived(tokens.px('--library-health-row-height') || 56);
-  let scrollTop = $state(0);
-  let viewHeight = $state(0);
+  type Tab = 'stale' | 'zero' | 'folders';
 
-  // Health data
+  const DAY = 24 * 60 * 60;
+  const thresholds = [
+    { value: String(90 * DAY), label: '3 months' },
+    { value: String(DEFAULT_STALE_SECONDS), label: '6 months' },
+    { value: String(365 * DAY), label: '1 year' },
+    { value: String(730 * DAY), label: '2 years' },
+  ];
+
   let feedHealth = $state<FeedHealth[]>([]);
   let emptyFolders = $state<EmptyFolder[]>([]);
-  let loading = $state(false);
+  let loaded = $state(false);
+  let threshold = $state(DEFAULT_STALE_SECONDS);
+  let tab = $state<Tab>('stale');
 
-  // Staleness threshold (configurable, default 6 months)
-  let staleThreshold = $state(DEFAULT_STALE_SECONDS);
+  const thresholdLabel = $derived(thresholds.find((t) => Number(t.value) === threshold)?.label ?? '');
+  const staleFeeds = $derived(feedHealth.filter((f) => classifyStaleness(f, threshold) === 'stale'));
+  const zeroFeeds = $derived(feedHealth.filter((f) => classifyStaleness(f, threshold) === 'zeroArticles'));
+  const tidy = $derived(loaded && staleFeeds.length === 0 && zeroFeeds.length === 0 && emptyFolders.length === 0);
 
-  // Load health data when dialog opens
-  async function loadHealth() {
-    if (app.libraryHealthOpen) {
-      loading = true;
-      try {
-        feedHealth = await app.feedHealth();
-        emptyFolders = await app.emptyFolders();
-      } catch (e) {
-        console.error('Failed to load health data:', e);
-        app.notify('Failed to load Library health');
-      } finally {
-        loading = false;
-      }
+  async function load() {
+    try {
+      [feedHealth, emptyFolders] = await Promise.all([app.feedHealth(), app.emptyFolders()]);
+    } catch (e) {
+      app.notify(`Couldn’t check the Library: ${e instanceof Error ? e.message : String((e as { message?: string })?.message ?? e)}`);
     }
+    if (!loaded) {
+      // Open on the first kind that has something to show.
+      tab = staleFeeds.length ? 'stale' : zeroFeeds.length ? 'zero' : emptyFolders.length ? 'folders' : 'stale';
+    }
+    loaded = true;
   }
+  void load();
 
+  // ---- Feed rows (virtualized) ----
+  const OVERSCAN = 6;
+  const rowHeight = $derived(tokens.px('--broken-feeds-row-height') || 56);
+  let scrollTop = $state(0);
+  let viewHeight = $state(0);
   $effect(() => {
-    if (app.libraryHealthOpen) {
-      void loadHealth();
-    }
+    void tab;
+    scrollTop = 0;
   });
 
-  // Categorize feeds
-  const staleFeeds = $derived(
-    feedHealth.filter((f) => classifyStaleness(f, staleThreshold) === 'stale')
-  );
-  const zeroArticleFeeds = $derived(
-    feedHealth.filter((f) => classifyStaleness(f, staleThreshold) === 'zeroArticles')
-  );
-
-  // All feed items combined for display
-  const allFeeds = $derived([...staleFeeds, ...zeroArticleFeeds]);
-
-  // For virtualization
-  const first = $derived(Math.max(0, Math.floor(scrollTop / rowHeight) - OVERSCAN));
-  const last = $derived(Math.min(allFeeds.length, Math.ceil((scrollTop + viewHeight) / rowHeight) + OVERSCAN));
-  const visible = $derived(allFeeds.slice(first, last));
-
-  // Action state
-  const retrying = new SvelteSet<number>();
-  let status = $state('');
-  let confirm = $state<{ ids: number[]; name: string } | null>(null);
-
   const feedsLabel = (n: number) => (n === 1 ? '1 Feed' : `${n} Feeds`);
-  const foldersLabel = (n: number) => (n === 1 ? '1 Folder' : `${n} Folders`);
+  const foldersLabel = (n: number) => (n === 1 ? '1 empty Folder' : `${n} empty Folders`);
+  const lastArticle = (f: FeedHealth) => (f.newestArticleDate ? `last Article ${shortDate(f.newestArticleDate)}` : 'no Articles yet');
+  const lastWorked = (at: number | null) => (at ? `fetched fine ${shortDate(at)}` : 'never fetched fine');
 
-  const lastWorked = (at: number | null) =>
-    at ? `last worked ${new Date(at * 1000).toLocaleDateString()}` : 'has never worked';
+  // ---- Actions ----
+  const retrying = new SvelteSet<number>();
+  /** Feeds to unsubscribe from, waiting for confirmation. */
+  let confirm = $state<{ ids: number[]; name: string } | null>(null);
+  let removing = $state(false);
 
-  const oldestArticle = (at: number | null) =>
-    at ? `oldest ${new Date(at * 1000).toLocaleDateString()}` : 'no Articles';
-
-  const stalenessLabel = (f: FeedHealth) => {
-    const s = classifyStaleness(f, staleThreshold);
-    if (s === 'zeroArticles') return 'no Articles';
-    if (s === 'stale') return oldestArticle(f.newestArticleDate);
-    return 'fresh';
-  };
-
-  async function retry(id: number, title: string) {
-    retrying.add(id);
-    status = `Retrying ${title}…`;
-    const error = await app.retryFeed(id);
-    retrying.delete(id);
-    status = error === null ? `${title} works again` : `${title} still fails: ${error}`;
-    await loadHealth();
+  async function retry(feed: FeedHealth) {
+    retrying.add(feed.id);
+    const error = await app.retryFeed(feed.id);
+    retrying.delete(feed.id);
+    app.notify(error === null ? `${feed.title} works again` : `${feed.title} still fails: ${error}`);
+    await load();
   }
 
   async function unsubscribe() {
@@ -96,167 +87,229 @@
     confirm = null;
     if (!target) return;
     if (await app.unsubscribeFeeds(target.ids)) {
-      status = `Unsubscribed from ${target.name}`;
-      await loadHealth();
+      app.notify(`Unsubscribed from ${target.name}`);
+      await load();
     }
   }
 
-  async function removeEmptyFolders() {
-    try {
-      const removed = await app.removeEmptyFolders();
-      status = `Removed ${removed.length} empty ${removed.length === 1 ? 'Folder' : 'Folders'}`;
-      emptyFolders = emptyFolders.filter((f) => !removed.includes(f.id));
-      app.notify(`Removed ${removed.length} empty Folders`, {
-        label: 'Undo',
-        run: async () => {
-          await loadHealth();
-        },
-      });
-    } catch (e) {
-      app.notify(`Failed to remove empty Folders: ${e}`);
-    }
+  async function removeFolders() {
+    removing = true;
+    await app.removeEmptyFolders(load);
+    removing = false;
   }
 
-  // Nothing left to show: close
-  $effect(() => {
-    if (app.libraryHealthOpen && !loading && allFeeds.length === 0 && emptyFolders.length === 0) {
-      app.libraryHealthOpen = false;
-      app.notify('Library is healthy');
-    }
-  });
-
-  // Cancel takes focus when a confirmation appears
+  // Cancel takes focus when a confirmation appears, so Enter never removes anything.
   let confirmBox = $state<HTMLDivElement>();
   $effect(() => {
     confirmBox?.querySelector<HTMLButtonElement>('button')?.focus();
   });
 </script>
 
-<Dialog bind:open={app.libraryHealthOpen} title="Library Health" class="library-health-dialog">
-  {#if loading}
-    <p class="intro">Loading Library health…</p>
-  {:else}
-    <p class="intro">
-      {allFeeds.length === 0 && emptyFolders.length === 0
-        ? 'Your Library is healthy!'
-        : `${allFeeds.length} stale ${allFeeds.length === 1 ? 'Feed' : 'Feeds'}${emptyFolders.length > 0 ? `, ${emptyFolders.length} empty ${emptyFolders.length === 1 ? 'Folder' : 'Folders'}` : ''}.`}
-    </p>
-
-    {#if allFeeds.length > 0}
-      <div
-        class="list"
-        role="list"
-        aria-label="Stale Feeds"
-        bind:clientHeight={viewHeight}
-        onscroll={(e) => (scrollTop = (e.currentTarget as HTMLDivElement).scrollTop)}
-      >
-        <div class="spacer" style:height="{allFeeds.length * rowHeight}px">
-          {#each visible as feed, i (feed.id)}
-            <div
-              class="row"
-              role="listitem"
-              aria-setsize={allFeeds.length}
-              aria-posinset={first + i + 1}
-              style:height="{rowHeight}px"
-              style:transform="translateY({(first + i) * rowHeight}px)"
-            >
-              <FeedIcon feedId={feed.id} title={feed.title} favicon={feed.favicon} />
-              <div class="text">
-                <div class="title" title={feed.title}>{feed.title}</div>
-                <div class="meta" title={feed.lastError ?? ''}>
-                  {#if feed.folderName}
-                    <span class="folder">{feed.folderName}</span>
-                    ·
-                  {/if}
-                  <span class:zero={classifyStaleness(feed, staleThreshold) === 'zeroArticles'}
-                    >{stalenessLabel(feed)}</span>
-                  {#if feed.isBroken}
-                    · <span class="error">{feed.lastError}</span>
-                  {/if}
-                  {#if feed.lastSuccessAt}
-                    · <span>{lastWorked(feed.lastSuccessAt)}</span>
-                  {/if}
-                </div>
-              </div>
-              <div class="row-actions">
-                {#if feed.siteUrl}
-                  <ActionButton
-                    icon="external"
-                    label="Open website"
-                    ariaLabel={`Open the website of ${feed.title}`}
-                    labelMode="never"
-                    onclick={() => app.openExternal(feed.siteUrl!)}
-                  />
-                {/if}
-                <ActionButton
-                  icon="refresh"
-                  label="Retry"
-                  ariaLabel={retrying.has(feed.id) ? `Retrying ${feed.title}` : `Retry ${feed.title} now`}
-                  disabled={retrying.has(feed.id)}
-                  onclick={() => void retry(feed.id, feed.title)}
-                />
-                <ActionButton
-                  icon="close"
-                  label="Unsubscribe"
-                  ariaLabel={`Unsubscribe from ${feed.title}`}
-                  tooltip="Unsubscribe…"
-                  variant="danger"
-                  onclick={() => (confirm = { ids: [feed.id], name: feed.title })}
-                />
-              </div>
-            </div>
-          {/each}
-        </div>
-      </div>
-    {/if}
-
-    {#if emptyFolders.length > 0}
-      <div class="empty-folders">
-        <p class="section-title">Empty Folders</p>
-        <div class="empty-list">
-          {#each emptyFolders as folder (folder.id)}
-            <span class="empty-folder-badge">{folder.name}</span>
-          {/each}
-        </div>
-      </div>
-    {/if}
-
-    <p class="sr-only" role="status">{status}</p>
-  {/if}
-
-  {#if confirm}
-    {@const count = confirm.ids.length}
-    <div class="confirm" role="group" aria-label="Confirm unsubscribe" bind:this={confirmBox}>
-      <p>
-        Unsubscribe from {count === 1 ? confirm.name : feedsLabel(count)}? Their Articles and cached
-        images are removed from this Library. This can't be undone.
-      </p>
-      <div class="actions">
-        <Button onclick={() => (confirm = null)}>Cancel</Button>
-        <Button variant="primary" onclick={() => void unsubscribe()}>
-          Unsubscribe from {count === 1 ? confirm.name : feedsLabel(count)}
-        </Button>
-      </div>
-    </div>
-  {:else}
-    <div class="actions">
-      {#if emptyFolders.length > 0}
-        <Button variant="ghost" onclick={() => (confirm = { ids: emptyFolders.map((f) => f.id), name: foldersLabel(emptyFolders.length) })}
-          >Remove All Empty Folders…</Button
+{#snippet feedList(items: FeedHealth[], label: string)}
+  {@const first = Math.max(0, Math.floor(scrollTop / rowHeight) - OVERSCAN)}
+  {@const last = Math.min(items.length, Math.ceil((scrollTop + viewHeight) / rowHeight) + OVERSCAN)}
+  <div
+    class="list"
+    role="list"
+    aria-label={label}
+    bind:clientHeight={viewHeight}
+    onscroll={(e) => (scrollTop = (e.currentTarget as HTMLDivElement).scrollTop)}
+  >
+    <div class="spacer" style:height="{items.length * rowHeight}px">
+      {#each items.slice(first, last) as feed, i (feed.id)}
+        <div
+          class="row"
+          role="listitem"
+          aria-setsize={items.length}
+          aria-posinset={first + i + 1}
+          style:height="{rowHeight}px"
+          style:transform="translateY({(first + i) * rowHeight}px)"
         >
-      {/if}
-      <Button onclick={() => (app.libraryHealthOpen = false)}>Close</Button>
+          <FeedIcon feedId={feed.id} title={feed.title} favicon={feed.favicon} />
+          <div class="text">
+            <div class="title" title={feed.title}>{feed.title}</div>
+            <div class="meta" title={feed.lastError ?? ''}>
+              {#if feed.folderName}<span>{feed.folderName}</span> ·{/if}
+              <span>{lastArticle(feed)}</span>
+              ·
+              {#if feed.isBroken}
+                <span class="error">fails: {feed.lastError}</span>
+              {:else}
+                <span>{lastWorked(feed.lastSuccessAt)}</span>
+              {/if}
+            </div>
+          </div>
+          <div class="row-actions">
+            {#if feed.siteUrl}
+              <ActionButton
+                icon="external"
+                label="Open website"
+                ariaLabel={`Open the website of ${feed.title}`}
+                labelMode="never"
+                onclick={() => app.openExternal(feed.siteUrl!)}
+              />
+            {/if}
+            <ActionButton
+              icon="refresh"
+              label="Retry"
+              ariaLabel={retrying.has(feed.id) ? `Retrying ${feed.title}` : `Retry ${feed.title} now`}
+              labelMode="never"
+              disabled={retrying.has(feed.id)}
+              onclick={() => void retry(feed)}
+            />
+            <ActionButton
+              icon="close"
+              label="Unsubscribe…"
+              ariaLabel={`Unsubscribe from ${feed.title}`}
+              labelMode="never"
+              variant="danger"
+              onclick={() => (confirm = { ids: [feed.id], name: feed.title })}
+            />
+          </div>
+        </div>
+      {/each}
     </div>
+  </div>
+{/snippet}
+
+{#snippet confirmUnsubscribe(target: { ids: number[]; name: string })}
+  {@const what = target.ids.length === 1 ? target.name : feedsLabel(target.ids.length)}
+  <div class="confirm" role="group" aria-label="Confirm unsubscribe" bind:this={confirmBox}>
+    <p>
+      Unsubscribe from {what}? Their Articles and cached images are removed from this Library. This
+      can't be undone. Folders stay as they are.
+    </p>
+    <div class="actions">
+      <Button onclick={() => (confirm = null)}>Cancel</Button>
+      <Button variant="danger" onclick={() => void unsubscribe()}>Unsubscribe</Button>
+    </div>
+  </div>
+{/snippet}
+
+<Dialog bind:open={app.libraryHealthOpen} title="Library Health" class="library-health-dialog">
+  {#if !loaded}
+    <p class="intro">Checking the Library…</p>
+  {:else if tidy}
+    <p class="intro">
+      Nothing to tidy up: every Feed published within {thresholdLabel}, every Feed has Articles, and
+      every Folder has Feeds.
+    </p>
+  {:else}
+    <div class="head">
+      <p class="intro">Feeds that went quiet and Folders with nothing in them. Nothing changes until you act.</p>
+      <label class="threshold">
+        <span>Stale after</span>
+        <Select
+          label="Stale after"
+          value={String(threshold)}
+          options={thresholds}
+          onchange={(v) => (threshold = Number(v))}
+        />
+      </label>
+    </div>
+
+    <Tabs
+      bind:value={tab}
+      class="health-tabs"
+      tabs={[
+        { value: 'stale', label: `Stale Feeds (${staleFeeds.length})` },
+        { value: 'zero', label: `No Articles (${zeroFeeds.length})` },
+        { value: 'folders', label: `Empty Folders (${emptyFolders.length})` },
+      ]}
+    >
+      {#snippet children(value: string)}
+        <!-- Only the open tab renders: its list owns the shared scroll position. -->
+        {#if value !== tab}
+          <!-- hidden tab -->
+        {:else if confirm}
+          {@render confirmUnsubscribe(confirm)}
+        {:else if value === 'stale'}
+          <p class="hint">No new Article for more than {thresholdLabel}. They still fetch; they just went quiet.</p>
+          {#if staleFeeds.length}
+            {@render feedList(staleFeeds, 'Stale Feeds')}
+            <div class="actions">
+              <Button
+                variant="danger"
+                onclick={() => (confirm = { ids: staleFeeds.map((f) => f.id), name: feedsLabel(staleFeeds.length) })}
+              >
+                Unsubscribe from all {staleFeeds.length === 1 ? '1 stale Feed' : `${staleFeeds.length} stale Feeds`}…
+              </Button>
+            </div>
+          {:else}
+            <p class="none">No stale Feeds.</p>
+          {/if}
+        {:else if value === 'zero'}
+          <p class="hint">These Feeds never delivered an Article. Retry one to see whether it works now.</p>
+          {#if zeroFeeds.length}
+            {@render feedList(zeroFeeds, 'Feeds without Articles')}
+            <div class="actions">
+              <Button
+                variant="danger"
+                onclick={() => (confirm = { ids: zeroFeeds.map((f) => f.id), name: feedsLabel(zeroFeeds.length) })}
+              >
+                Unsubscribe from all {feedsLabel(zeroFeeds.length)} without Articles…
+              </Button>
+            </div>
+          {:else}
+            <p class="none">Every Feed has Articles.</p>
+          {/if}
+        {:else}
+          <p class="hint">Folders without Feeds. Removing them never touches a Feed, and you can undo it.</p>
+          {#if emptyFolders.length}
+            <ul class="folders" aria-label="Empty Folders">
+              {#each emptyFolders as folder (folder.id)}
+                <li>{folder.name}</li>
+              {/each}
+            </ul>
+            <div class="actions">
+              <Button variant="primary" disabled={removing} onclick={() => void removeFolders()}>
+                Remove {foldersLabel(emptyFolders.length)}
+              </Button>
+            </div>
+          {:else}
+            <p class="none">No empty Folders.</p>
+          {/if}
+        {/if}
+      {/snippet}
+    </Tabs>
   {/if}
+
+  <div class="actions footer">
+    <Button onclick={() => (app.libraryHealthOpen = false)}>Close</Button>
+  </div>
 </Dialog>
 
 <style>
   :global(.library-health-dialog) {
     width: min(var(--dialog-wide-width), calc(100vw - 2rem)) !important;
   }
-  .intro {
+  .head {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    justify-content: space-between;
+    gap: var(--space-inline-md);
     margin: 0 0 var(--space-stack-md);
+  }
+  .intro {
+    margin: 0;
     color: var(--color-text-muted);
+  }
+  .threshold {
+    display: flex;
+    align-items: center;
+    gap: var(--space-inline-sm);
+    color: var(--color-text-muted);
+    font-size: var(--font-size-small);
+  }
+  .threshold span {
+    white-space: nowrap;
+  }
+  .hint,
+  .none {
+    margin: 0 0 var(--space-stack-sm);
+    color: var(--color-text-muted);
+    font-size: var(--font-size-small);
   }
   .list {
     position: relative;
@@ -297,12 +350,6 @@
     color: var(--color-text-muted);
     font-size: var(--font-size-caption);
   }
-  .folder {
-    color: var(--color-text-muted);
-  }
-  .zero {
-    color: var(--color-status-danger-text);
-  }
   .error {
     color: var(--color-status-danger-text);
   }
@@ -311,31 +358,23 @@
     display: flex;
     gap: var(--space-inline-xs);
   }
-  .empty-folders {
-    margin-top: var(--space-stack-md);
-    padding-top: var(--space-stack-md);
-    border-top: 1px solid var(--color-border-subtle);
+  .folders {
+    list-style: none;
+    margin: 0;
+    padding: 0;
+    max-height: var(--broken-feeds-list-max-height);
+    overflow-y: auto;
+    border-block: 1px solid var(--color-border-subtle);
   }
-  .section-title {
-    margin: 0 0 var(--space-stack-sm);
-    font-size: var(--font-size-body);
-    font-weight: var(--font-weight-medium);
-    color: var(--color-text-default);
+  .folders li {
+    padding: var(--space-inset-sm);
+    border-block-end: 1px solid var(--color-border-subtle);
   }
-  .empty-list {
-    display: flex;
-    flex-wrap: wrap;
-    gap: var(--space-inline-sm);
-  }
-  .empty-folder-badge {
-    padding: var(--space-inset-xs) var(--space-inset-sm);
-    background: var(--color-surface-subtle);
-    border-radius: var(--radius-pill);
-    font-size: var(--font-size-caption);
-    color: var(--color-text-muted);
+  .folders li:last-child {
+    border-block-end: none;
   }
   .confirm p {
-    margin: var(--space-stack-md) 0;
+    margin: 0 0 var(--space-stack-md);
   }
   .actions {
     display: flex;
@@ -343,5 +382,9 @@
     justify-content: flex-end;
     gap: var(--space-inline-sm);
     margin-block-start: var(--space-stack-md);
+  }
+  .footer {
+    border-block-start: 1px solid var(--color-border-subtle);
+    padding-block-start: var(--space-stack-md);
   }
 </style>

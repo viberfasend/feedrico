@@ -45,6 +45,7 @@
       ...(app.brokenFeeds.length
         ? [{ id: 'action:brokenFeeds', group: 'action' as const, icon: 'warning' as const, label: `Broken Feeds (${app.brokenFeeds.length})…`, run: () => (app.brokenFeedsOpen = true) }]
         : []),
+      { id: 'action:libraryHealth', group: 'action', icon: 'library', label: 'Library Health…', run: () => (app.libraryHealthOpen = true) },
       { id: 'action:markAllRead', group: 'action', icon: 'check', label: 'Mark all as read', shortcut: 'markAllRead', run: () => void app.markAllRead() },
       // Saving to Ferrico needs an open Article with a web link.
       ...(app.article?.url
