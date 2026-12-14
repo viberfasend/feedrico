@@ -139,6 +139,10 @@
             label: 'Suggest Folders…',
             onclick: () => folderSuggestions.start({ kind: 'topLevel' }),
           },
+          {
+            label: 'Suggest new Feeds…',
+            onclick: () => void feedSuggestions.startAssistant(null),
+          },
         ]
       : []),
     ...themeItems.map((t, i) => ({

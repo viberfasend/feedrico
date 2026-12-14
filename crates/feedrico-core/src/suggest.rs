@@ -11,6 +11,7 @@ use std::collections::HashSet;
 use serde::Serialize;
 use url::Url;
 
+use crate::assistant::feed_suggestions::{self, FollowedFeed, SiteSuggestion};
 use crate::discover;
 use crate::fetch::Fetcher;
 use crate::{Error, Library, Result};
@@ -130,6 +131,106 @@ pub async fn suggest_feeds(
         });
     }
     Ok(suggestions)
+}
+
+/// A Feed found on a site the Assistant suggested (#152, phase 2), with the Assistant's reason.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct SiteFeed {
+    pub url: String,
+    pub title: String,
+    /// The suggested site's home page.
+    pub site_url: String,
+    pub reason: String,
+}
+
+/// What the Assistant phase needs from the Library: the followed Feeds to describe (titles and
+/// host names only, sampled to at most `feed_suggestions::MAX_FEEDS`), the followed hosts to
+/// leave out of the answer, and every followed Feed URL.
+pub struct AssistantInput {
+    pub feeds: Vec<FollowedFeed>,
+    pub followed_hosts: HashSet<String>,
+    pub known_urls: Vec<String>,
+}
+
+impl Library {
+    /// The input for Assistant Feed suggestions based on `feed_ids`, or on the whole Library when
+    /// `feed_ids` is empty. Unknown ids are skipped.
+    pub fn assistant_suggestion_input(&self, feed_ids: &[i64]) -> Result<AssistantInput> {
+        let conn = self.conn();
+        // Sidebar order, so a sample of a big Library covers every Folder.
+        let all: Vec<(i64, String, String, Option<String>)> = conn
+            .prepare(
+                "SELECT f.id, f.title, f.url, f.site_url FROM feed f
+                 LEFT JOIN folder d ON d.id = f.folder_id
+                 ORDER BY d.position IS NOT NULL, d.position, f.position, f.id",
+            )?
+            .query_map([], |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?, r.get(3)?)))?
+            .collect::<rusqlite::Result<_>>()?;
+        let host_of = |url: &str, site: &Option<String>| {
+            site.as_deref()
+                .and_then(feed_suggestions::host_key)
+                .or_else(|| feed_suggestions::host_key(url))
+        };
+        // Both the site's and the Feed's own host count as followed.
+        let followed_hosts = all
+            .iter()
+            .flat_map(|(_, _, url, site)| {
+                [
+                    feed_suggestions::host_key(url),
+                    site.as_deref().and_then(feed_suggestions::host_key),
+                ]
+            })
+            .flatten()
+            .collect();
+        let chosen: Vec<FollowedFeed> = all
+            .iter()
+            .filter(|(id, ..)| feed_ids.is_empty() || feed_ids.contains(id))
+            .map(|(_, title, url, site)| FollowedFeed {
+                title: title.clone(),
+                site: host_of(url, site).unwrap_or_default(),
+            })
+            .collect();
+        Ok(AssistantInput {
+            feeds: feed_suggestions::sample(&chosen, feed_suggestions::MAX_FEEDS),
+            followed_hosts,
+            known_urls: all.into_iter().map(|(_, _, url, _)| url).collect(),
+        })
+    }
+}
+
+/// Checks each site the Assistant suggested with the same discovery as Add Feed and keeps the
+/// first Feed it offers that the Library doesn't follow. Returns those Feeds, in the Assistant's
+/// order, and how many sites were dropped because no real Feed was found there.
+pub async fn verify_sites(
+    fetcher: &Fetcher,
+    sites: &[SiteSuggestion],
+    known_urls: &[String],
+) -> (Vec<SiteFeed>, usize) {
+    let found = futures::future::join_all(
+        sites
+            .iter()
+            .map(|site| suggest_feeds(fetcher, &site.url, known_urls)),
+    )
+    .await;
+    let mut seen = HashSet::new();
+    let mut feeds = Vec::new();
+    for (site, result) in sites.iter().zip(found) {
+        let Some(feed) = result.ok().and_then(|list| list.into_iter().next()) else {
+            continue;
+        };
+        if !seen.insert(url_key(&feed.url)) {
+            continue;
+        }
+        feeds.push(SiteFeed {
+            url: feed.url,
+            title: feed.title,
+            site_url: site.url.clone(),
+            reason: site.reason.clone(),
+        });
+    }
+    let dropped = sites.len() - feeds.len();
+    (feeds, dropped)
 }
 
 #[cfg(test)]
@@ -308,5 +409,90 @@ mod tests {
             library.suggestion_source(42),
             Err(Error::NotFound)
         ));
+    }
+
+    // #152 acceptance: Assistant verification drops candidates that don't resolve to a Feed.
+    #[tokio::test]
+    async fn verify_sites_keeps_only_sites_with_a_real_feed() {
+        let good = serve(vec![
+            ("/", "text/html", TWO_FEEDS.into()),
+            ("/feed.xml", "application/rss+xml", RSS.into()),
+            ("/atom.xml", "application/rss+xml", RSS.into()),
+        ]);
+        let no_feed = serve(vec![("/", "text/html", "<html>just a page</html>".into())]);
+        let gone = serve(vec![]);
+        let sites = vec![
+            SiteSuggestion {
+                url: format!("{no_feed}/"),
+                reason: "invented".into(),
+            },
+            SiteSuggestion {
+                url: format!("{good}/"),
+                reason: "fits".into(),
+            },
+            SiteSuggestion {
+                url: format!("{gone}/"),
+                reason: "dead".into(),
+            },
+        ];
+        let (feeds, dropped) = verify_sites(&fetcher(), &sites, &[]).await;
+        assert_eq!(dropped, 2);
+        assert_eq!(
+            feeds,
+            vec![SiteFeed {
+                url: format!("{good}/feed.xml"),
+                title: "Posts".into(),
+                site_url: format!("{good}/"),
+                reason: "fits".into(),
+            }]
+        );
+    }
+
+    #[tokio::test]
+    async fn verify_sites_skips_feeds_the_library_follows() {
+        let good = serve(vec![
+            ("/", "text/html", TWO_FEEDS.into()),
+            ("/feed.xml", "application/rss+xml", RSS.into()),
+            ("/atom.xml", "application/rss+xml", RSS.into()),
+        ]);
+        let sites = vec![SiteSuggestion {
+            url: format!("{good}/"),
+            reason: "fits".into(),
+        }];
+        let (feeds, _) = verify_sites(&fetcher(), &sites, &[format!("{good}/feed.xml")]).await;
+        assert_eq!(feeds[0].title, "Comments", "the next Feed of that site");
+    }
+
+    #[test]
+    fn assistant_input_sends_titles_and_hosts_and_knows_followed_hosts() {
+        let (_root, library) = library_with(&[
+            (
+                "https://feeds.example.com/a.xml",
+                Some("https://www.a.example/"),
+            ),
+            ("https://b.example/rss", None),
+        ]);
+        let all = library.assistant_suggestion_input(&[]).unwrap();
+        assert_eq!(
+            all.feeds,
+            vec![
+                FollowedFeed {
+                    title: "https://feeds.example.com/a.xml".into(),
+                    site: "a.example".into()
+                },
+                FollowedFeed {
+                    title: "https://b.example/rss".into(),
+                    site: "b.example".into()
+                },
+            ]
+        );
+        for host in ["a.example", "feeds.example.com", "b.example"] {
+            assert!(all.followed_hosts.contains(host), "{host}");
+        }
+        assert_eq!(all.known_urls.len(), 2);
+        let one = library.assistant_suggestion_input(&[2, 99]).unwrap();
+        assert_eq!(one.feeds.len(), 1);
+        assert_eq!(one.feeds[0].site, "b.example");
+        assert_eq!(one.followed_hosts.len(), 3, "still every followed host");
     }
 }
