@@ -39,7 +39,7 @@ pub use settings::{
     AppearanceSettings, ButtonLabels, Density, Layout, Layouts, ReaderFontFamily, ReaderSettings,
     RefreshSettings, Settings, Theme, UnreadCounts,
 };
-pub use suggest::{Suggestion, SuggestionSource};
+pub use suggest::{SiteFeed, Suggestion, SuggestionSource};
 pub use update::UpdateStatus;
 
 /// The newest Library format this build can read and write.

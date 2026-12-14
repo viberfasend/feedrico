@@ -74,6 +74,13 @@
               label: 'Assistant: Suggest Folders for unsorted Feeds…',
               run: () => folderSuggestions.start({ kind: 'topLevel' }),
             },
+            {
+              id: 'action:suggestNewFeeds',
+              group: 'action' as const,
+              icon: 'plus' as const,
+              label: 'Assistant: Suggest new Feeds…',
+              run: () => void feedSuggestions.startAssistant(null),
+            },
           ]
         : []),
       // Suggest Feeds (#152): same-site discovery for the selected Feed.
