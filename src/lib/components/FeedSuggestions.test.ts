@@ -62,6 +62,7 @@ vi.mock('../api', async (importOriginal) => ({
 
 const { app } = await import('../state.svelte');
 const { feedSuggestions } = await import('../feed-suggestions.svelte');
+const { assist } = await import('../assistant-state.svelte');
 const { default: App } = await import('../../App.svelte');
 
 const settle = () => new Promise((resolve) => setTimeout(resolve, 0));
@@ -109,6 +110,7 @@ beforeEach(() => {
   app.toasts = [];
   app.selection = { kind: 'feed', id: 5 };
   app.selectedIndex = null;
+  app.paletteOpen = false;
   feedSuggestions.reset();
 });
 
@@ -251,5 +253,23 @@ describe('Suggest Feeds', () => {
     await flush();
     expect(mockApi.suggestFeeds).toHaveBeenCalledWith(5);
     expect(dialog()).not.toBeNull();
+  });
+
+  // #152 phase 2: the Library-wide Assistant entry exists only with an accepted setup (ADR 0005).
+  it('offers "Assistant: Suggest new Feeds…" in the palette only with an Assistant set up', async () => {
+    await mountApp();
+    const labels = async () => {
+      window.dispatchEvent(new KeyboardEvent('keydown', { key: 'k', ctrlKey: true, bubbles: true, cancelable: true }));
+      await flush();
+      const found = [...document.querySelectorAll('[role="option"]')].map((o) => o.textContent ?? '');
+      window.dispatchEvent(new KeyboardEvent('keydown', { key: 'k', ctrlKey: true, bubbles: true, cancelable: true }));
+      await flush();
+      return found;
+    };
+    expect((await labels()).some((l) => l.includes('Suggest new Feeds'))).toBe(false);
+    assist.setup = { kind: 'claudeCode', path: '/bin/claude', model: null, disclosureAccepted: true };
+    flushSync();
+    expect((await labels()).some((l) => l.includes('Assistant: Suggest new Feeds…'))).toBe(true);
+    assist.reset();
   });
 });

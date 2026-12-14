@@ -1,7 +1,9 @@
 <script lang="ts">
-  // Suggest Feeds (#152): the other Feeds a followed Feed's site offers. Opens at once with a
-  // progress line, then lists what was found with Follow and Dismiss per Feed, a Folder to follow
-  // into, and Dismiss all. Errors and empty results are said in plain words.
+  // Suggest Feeds (#152). Same site: the other Feeds a followed Feed's site offers. Assistant (off
+  // by default): Feeds on sites the user's own Assistant proposes, each verified before it shows.
+  // Opens at once with a progress line, then lists what was found with Follow and Dismiss per
+  // Feed, a Folder to follow into, and Dismiss all. Errors and empty results are said plainly.
+  import { assist, describeError } from '../assistant-state.svelte';
   import { feedSuggestions } from '../feed-suggestions.svelte';
   import { app } from '../state.svelte';
   import Button from '../ui/Button.svelte';
@@ -9,13 +11,31 @@
   import Select from '../ui/Select.svelte';
 
   const s = feedSuggestions;
+  const assistant = $derived(s.mode === 'assistant');
+  const name = $derived(s.assistantName ?? 'the Assistant');
   const place = $derived(s.source?.place ?? '');
-  const title = $derived(s.source ? `Suggest Feeds for ${s.source.title}` : 'Suggest Feeds');
+  const like = $derived(s.source?.feedId === null ? 'the Feeds you follow' : (s.source?.title ?? ''));
+  const title = $derived(
+    !s.source
+      ? 'Suggest Feeds'
+      : assistant
+        ? s.source.feedId === null
+          ? 'Suggest new Feeds'
+          : `Sites like ${s.source.title}`
+        : `Suggest Feeds for ${s.source.title}`,
+  );
+  const assistantError = $derived(
+    s.errorKind && assist.setup ? describeError(s.errorKind, assist.setup.kind) : null,
+  );
   const folderOptions = $derived([
     { value: '', label: 'No Folder' },
     ...(app.sidebar?.folders ?? []).map((f) => ({ value: String(f.id), label: f.name })),
   ]);
   const anyNew = $derived(s.suggestions.some((x) => x.state === 'new'));
+  const sitesLabel = (n: number) => (n === 1 ? '1 suggested site' : `${n} suggested sites`);
+  const canAsk = $derived(
+    !assistant && !s.running && s.assistantName !== null && s.source?.feedId !== null && s.source?.feedId !== undefined,
+  );
 </script>
 
 {#if s.open}
@@ -30,19 +50,49 @@
     <p class="sr-only" role="status" aria-live="polite">{s.announcement}</p>
 
     {#if s.running}
-      <p class="progress" aria-busy="true">Looking for Feeds on {place}…</p>
+      {#if assistant}
+        <p class="progress" aria-busy="true">
+          Asking {name} for sites like {like}, then checking each one for a Feed…
+        </p>
+        <p class="note">Only Feed titles and website names are sent to {name}.</p>
+      {:else}
+        <p class="progress" aria-busy="true">Looking for Feeds on {place}…</p>
+      {/if}
+    {:else if s.phase === 'stopped'}
+      <p class="intro">Stopped. Nothing was suggested.</p>
     {:else if s.phase === 'error'}
       <div class="error">
-        <p class="what">Couldn’t look for Feeds on {place}.</p>
-        <p class="next">{s.error}</p>
+        {#if assistant && assistantError}
+          <p class="what">{assistantError.what}</p>
+          <p class="next">{assistantError.next}</p>
+        {:else}
+          <p class="what">Couldn’t look for Feeds on {place}.</p>
+          <p class="next">{s.error}</p>
+        {/if}
       </div>
     {:else if s.suggestions.length === 0}
-      <p class="intro">No new Feeds found on {place}. Feeds you already follow aren’t listed.</p>
+      {#if assistant}
+        <p class="intro">
+          {s.checked
+            ? `None of the ${s.checked} sites ${name} suggested had a Feed you don’t follow yet.`
+            : `${name} suggested no new sites.`}
+        </p>
+      {:else}
+        <p class="intro">No new Feeds found on {place}. Feeds you already follow aren’t listed.</p>
+      {/if}
     {:else}
       <p class="intro">
-        {s.suggestions.length === 1 ? 'A Feed' : `${s.suggestions.length} Feeds`} on {place} you don’t follow
-        yet.
+        {#if assistant}
+          {s.suggestions.length === 1 ? 'A Feed' : `${s.suggestions.length} Feeds`} on sites {name} suggested.
+          Each one was checked; {name} can still be wrong about why it fits.
+        {:else}
+          {s.suggestions.length === 1 ? 'A Feed' : `${s.suggestions.length} Feeds`} on {place} you don’t follow
+          yet.
+        {/if}
       </p>
+      {#if assistant && s.dropped > 0}
+        <p class="note">{sitesLabel(s.dropped)} had no Feed and were left out.</p>
+      {/if}
       <label class="folder">
         <span>Follow into</span>
         <Select
@@ -58,6 +108,9 @@
             <li class="suggestion">
               <div class="info">
                 <span class="suggestion-title" title={suggestion.title}>{suggestion.title}</span>
+                {#if suggestion.reason}
+                  <span class="reason">{suggestion.reason}</span>
+                {/if}
                 <span class="url" title={suggestion.url}>{suggestion.url}</span>
               </div>
               <div class="actions">
@@ -86,15 +139,22 @@
           {/each}
         </ul>
       {:else}
-        <p class="intro">Nothing left to follow from {place}.</p>
+        <p class="intro">Nothing left to follow{assistant ? '' : ` from ${place}`}.</p>
       {/if}
     {/if}
 
     <div class="dialog-actions">
+      {#if canAsk && s.source?.feedId != null}
+        {@const feedId = s.source.feedId}
+        <Button class="ask" onclick={() => void s.startAssistant(feedId)}>Ask {name} for similar sites</Button>
+      {/if}
       {#if anyNew}
         <Button variant="ghost" onclick={() => s.dismissAll()}>Dismiss all</Button>
       {/if}
-      <Button onclick={() => s.close()}>{s.running ? 'Cancel' : 'Close'}</Button>
+      {#if s.running && assistant}
+        <Button onclick={() => s.stop()}>Stop</Button>
+      {/if}
+      <Button onclick={() => s.close()}>{s.running && !assistant ? 'Cancel' : 'Close'}</Button>
     </div>
   </Dialog>
 {/if}
@@ -166,6 +226,15 @@
   .suggestion-title {
     font-weight: var(--font-weight-medium);
   }
+  .reason {
+    color: var(--color-text-default);
+    font-size: var(--font-size-small);
+  }
+  .note {
+    margin: 0 0 var(--space-stack-md);
+    color: var(--color-text-muted);
+    font-size: var(--font-size-small);
+  }
   .url {
     color: var(--color-text-muted);
     font-size: var(--font-size-caption);
@@ -175,8 +244,13 @@
     gap: var(--space-inline-sm);
     flex-shrink: 0;
   }
+  /* The Assistant offer sits apart from the buttons that end the dialog. */
+  .dialog-actions :global(.ask) {
+    margin-inline-end: auto;
+  }
   .dialog-actions {
     display: flex;
+    align-items: center;
     flex-wrap: wrap;
     justify-content: flex-end;
     gap: var(--space-inline-sm);

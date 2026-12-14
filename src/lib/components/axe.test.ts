@@ -332,6 +332,35 @@ describe('axe over every screen state', () => {
     feedSuggestions.reset();
   });
 
+  // #152 phase 2: the Assistant run, its verified results with reasons, and a calm error.
+  it('has no violations with Assistant Feed suggestions running, done and failed', async () => {
+    const { feedSuggestions } = await import('../feed-suggestions.svelte');
+    assistantSetup = { kind: 'claudeCode', path: '/usr/bin/claude', model: 'haiku', disclosureAccepted: true };
+    await mountReady('list');
+    void feedSuggestions.startAssistant(5);
+    flushSync();
+    await expectNoViolations('assistant feed suggestions, running');
+    assistantTasks.at(-1)!.resolve({
+      text: '',
+      structured: {
+        suggestions: [{ url: 'https://lwn.net/headlines/rss', title: 'LWN.net', siteUrl: 'https://lwn.net/', reason: 'Deep Linux news.' }],
+        checked: 3,
+        dropped: 2,
+      },
+    });
+    await settle();
+    flushSync();
+    expect(document.querySelector('.feed-suggestions-dialog')?.textContent).toContain('Deep Linux news.');
+    await expectNoViolations('assistant feed suggestions, done');
+    void feedSuggestions.startAssistant(null);
+    flushSync();
+    assistantTasks.at(-1)!.reject({ kind: 'offline', message: 'x' });
+    await settle();
+    flushSync();
+    await expectNoViolations('assistant feed suggestions, failed');
+    feedSuggestions.reset();
+  });
+
   it('has no violations with the Assistant View panel open while running, done and failed', async () => {
     assistantSetup = { kind: 'claudeCode', path: '/usr/bin/claude', model: 'haiku', disclosureAccepted: true, interests: 'Rust' };
     await mountReady('list');

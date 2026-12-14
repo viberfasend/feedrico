@@ -29,6 +29,7 @@ pub mod article;
 pub mod ask;
 pub mod briefing;
 pub mod detect;
+pub mod feed_suggestions;
 pub mod folder_suggestions;
 pub mod ollama;
 pub mod picks;
