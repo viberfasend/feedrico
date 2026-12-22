@@ -3,6 +3,17 @@
 All notable changes to Feedrico are listed here. The format follows
 [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
+## [0.7.0] - 2026-12-22
+
+### Added
+
+- Add Duplicate Feeds tab to Library Health dialog
+- Suggest new Feeds with the Assistant, verified by autodiscovery
+
+### Fixed
+
+- Don't re-suggest a Feed whose stored URL spelling fails to parse
+
 ## [0.6.1] - 2026-12-12
 
 ### Fixed
