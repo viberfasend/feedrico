@@ -91,6 +91,7 @@ const mockApi = {
       siteUrl: 'https://blog.rust-lang.org', unread: 0, favicon: null,
     },
   ]),
+  duplicateFeeds: vi.fn(async () => []),
   emptyFolders: vi.fn(async () => [{ id: 9, name: 'Later', position: 3 }]),
   suggestFeeds: vi.fn(async () => [{ url: 'https://blog.rust-lang.org/inside-rust/feed.xml', title: 'Inside Rust' }]),
   openExternal: vi.fn(async () => {}),

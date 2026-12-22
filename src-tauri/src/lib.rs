@@ -12,7 +12,7 @@ use std::time::Instant;
 
 use feedrico_core::assistant::{self, AssistantError};
 use feedrico_core::feeds::ImportSummary;
-use feedrico_core::health::{EmptyFolder, FeedHealth};
+use feedrico_core::health::{DuplicateGroup, EmptyFolder, FeedHealth};
 use feedrico_core::{AddOutcome, Discovery, FetchResult, Suggestion};
 use feedrico_core::{
     ArticleDetail, ArticleRow, Fetcher, Layout, Layouts, Library, ListQuery, OpenOptions, Settings,
@@ -445,6 +445,11 @@ fn sidebar(today_since: i64, state: State<'_, AppState>) -> CommandResult<Sideba
 #[tauri::command]
 fn feed_health(state: State<'_, AppState>) -> CommandResult<Vec<FeedHealth>> {
     with_library(&state, |l| l.feed_health())
+}
+
+#[tauri::command]
+fn duplicate_feeds(state: State<'_, AppState>) -> CommandResult<Vec<DuplicateGroup>> {
+    with_library(&state, |l| l.duplicate_feeds())
 }
 
 #[tauri::command]
@@ -1665,6 +1670,7 @@ pub fn run() {
             retry_feed,
             sidebar,
             feed_health,
+            duplicate_feeds,
             empty_folders,
             remove_empty_folders,
             restore_folders,

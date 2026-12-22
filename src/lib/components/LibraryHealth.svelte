@@ -1,15 +1,16 @@
 <script lang="ts">
-  // Library Health (#153): what makes a big Library heavy without helping. Three kinds, each in
+  // Library Health (#153): what makes a big Library heavy without helping. Four kinds, each in
   // its own tab with only the actions that fit it:
   // - Stale Feeds: still followed, but nothing new for longer than the chosen threshold.
   // - No Articles: Feeds that never delivered an Article.
+  // - Duplicate Feeds: Feeds with the same title or site_url — likely subscribed twice.
   // - Empty Folders: Folders without Feeds. Removing them never touches a Feed and can be undone.
   // Feed actions (Open website, Retry, Unsubscribe) work on Feeds only. Listing makes no requests.
   // Feed rows are virtualized: an Archivist may have hundreds of stale Feeds.
   import { app } from '../state.svelte';
   import { tokens } from '../tokens/runtime.svelte';
   import { shortDate } from '../format';
-  import { DEFAULT_STALE_SECONDS, classifyStaleness, type EmptyFolder, type FeedHealth } from '../api';
+  import { DEFAULT_STALE_SECONDS, classifyStaleness, type DuplicateGroup, type EmptyFolder, type FeedHealth } from '../api';
   import { SvelteSet } from 'svelte/reactivity';
   import ActionButton from '../ui/ActionButton.svelte';
   import Button from '../ui/Button.svelte';
@@ -18,7 +19,7 @@
   import Tabs from '../ui/Tabs.svelte';
   import FeedIcon from './FeedIcon.svelte';
 
-  type Tab = 'stale' | 'zero' | 'folders';
+  type Tab = 'stale' | 'zero' | 'duplicates' | 'folders';
 
   const DAY = 24 * 60 * 60;
   const thresholds = [
@@ -29,6 +30,7 @@
   ];
 
   let feedHealth = $state<FeedHealth[]>([]);
+  let duplicateGroups = $state<DuplicateGroup[]>([]);
   let emptyFolders = $state<EmptyFolder[]>([]);
   let loaded = $state(false);
   let threshold = $state(DEFAULT_STALE_SECONDS);
@@ -37,17 +39,22 @@
   const thresholdLabel = $derived(thresholds.find((t) => Number(t.value) === threshold)?.label ?? '');
   const staleFeeds = $derived(feedHealth.filter((f) => classifyStaleness(f, threshold) === 'stale'));
   const zeroFeeds = $derived(feedHealth.filter((f) => classifyStaleness(f, threshold) === 'zeroArticles'));
-  const tidy = $derived(loaded && staleFeeds.length === 0 && zeroFeeds.length === 0 && emptyFolders.length === 0);
+  const duplicateCount = $derived(duplicateGroups.reduce((sum, g) => sum + g.feeds.length, 0));
+  const tidy = $derived(loaded && staleFeeds.length === 0 && zeroFeeds.length === 0 && duplicateGroups.length === 0 && emptyFolders.length === 0);
 
   async function load() {
     try {
-      [feedHealth, emptyFolders] = await Promise.all([app.feedHealth(), app.emptyFolders()]);
+      [feedHealth, duplicateGroups, emptyFolders] = await Promise.all([
+        app.feedHealth(),
+        app.duplicateFeeds(),
+        app.emptyFolders(),
+      ]);
     } catch (e) {
       app.notify(`Couldn’t check the Library: ${e instanceof Error ? e.message : String((e as { message?: string })?.message ?? e)}`);
     }
     if (!loaded) {
       // Open on the first kind that has something to show.
-      tab = staleFeeds.length ? 'stale' : zeroFeeds.length ? 'zero' : emptyFolders.length ? 'folders' : 'stale';
+      tab = staleFeeds.length ? 'stale' : zeroFeeds.length ? 'zero' : duplicateGroups.length ? 'duplicates' : emptyFolders.length ? 'folders' : 'stale';
     }
     loaded = true;
   }
@@ -191,8 +198,8 @@
     <p class="intro">Checking the Library…</p>
   {:else if tidy}
     <p class="intro">
-      Nothing to tidy up: every Feed published within {thresholdLabel}, every Feed has Articles, and
-      every Folder has Feeds.
+      Nothing to tidy up: every Feed published within {thresholdLabel}, every Feed has Articles, no
+      duplicate Feeds, and every Folder has Feeds.
     </p>
   {:else}
     <div class="head">
@@ -214,6 +221,7 @@
       tabs={[
         { value: 'stale', label: `Stale Feeds (${staleFeeds.length})` },
         { value: 'zero', label: `No Articles (${zeroFeeds.length})` },
+        { value: 'duplicates', label: `Duplicate Feeds (${duplicateCount})` },
         { value: 'folders', label: `Empty Folders (${emptyFolders.length})` },
       ]}
     >
@@ -252,6 +260,54 @@
             </div>
           {:else}
             <p class="none">Every Feed has Articles.</p>
+          {/if}
+        {:else if value === 'duplicates'}
+          <p class="hint">Feeds with the same title or site URL — likely subscribed twice. Unsubscribe from the redundant ones.</p>
+          {#if duplicateGroups.length}
+            <div class="duplicate-groups">
+              {#each duplicateGroups as group (group.reason + group.key)}
+                <div class="duplicate-group">
+                  <div class="group-header">
+                    <strong>{group.key}</strong>
+                    <span class="group-reason">({group.reason === 'title' ? 'same title' : 'same site URL'})</span>
+                  </div>
+                  <ul class="duplicate-feeds" aria-label={`Duplicate Feeds: ${group.key}`}>
+                    {#each group.feeds as feed (feed.id)}
+                      <li class="duplicate-feed-row">
+                        <FeedIcon feedId={feed.id} title={feed.title} favicon={feed.favicon} />
+                        <div class="text">
+                          <div class="title" title={feed.title}>{feed.title}</div>
+                          <div class="meta" title={feed.siteUrl ?? ''}>
+                            {#if feed.folderName}<span>{feed.folderName}</span> ·{/if}
+                            <span>{feed.siteUrl ?? 'no site URL'}</span>
+                          </div>
+                        </div>
+                        <div class="row-actions">
+                          <ActionButton
+                            icon="close"
+                            label="Unsubscribe…"
+                            ariaLabel={`Unsubscribe from ${feed.title}`}
+                            labelMode="never"
+                            variant="danger"
+                            onclick={() => (confirm = { ids: [feed.id], name: feed.title })}
+                          />
+                        </div>
+                      </li>
+                    {/each}
+                  </ul>
+                  <div class="actions">
+                    <Button
+                      variant="danger"
+                      onclick={() => (confirm = { ids: group.feeds.map((f) => f.id), name: `all ${feedsLabel(group.feeds.length)} in “${group.key}”` })}
+                    >
+                      Unsubscribe from all {feedsLabel(group.feeds.length)} in this group…
+                    </Button>
+                  </div>
+                </div>
+              {/each}
+            </div>
+          {:else}
+            <p class="none">No duplicate Feeds found.</p>
           {/if}
         {:else}
           <p class="hint">Folders without Feeds. Removing them never touches a Feed, and you can undo it.</p>
@@ -354,6 +410,64 @@
     color: var(--color-status-danger-text);
   }
   .row-actions {
+    flex: none;
+    display: flex;
+    gap: var(--space-inline-xs);
+  }
+  .duplicate-groups {
+    display: flex;
+    flex-direction: column;
+    gap: var(--space-stack-md);
+  }
+  .duplicate-group {
+    border: 1px solid var(--color-border-subtle);
+    border-radius: var(--radius-control);
+    padding: var(--space-inset-sm);
+  }
+  .group-header {
+    display: flex;
+    align-items: baseline;
+    gap: var(--space-inline-sm);
+    margin-bottom: var(--space-stack-sm);
+  }
+  .group-reason {
+    color: var(--color-text-muted);
+    font-size: var(--font-size-caption);
+  }
+  .duplicate-feeds {
+    list-style: none;
+    margin: 0;
+    padding: 0;
+    border-block: 1px solid var(--color-border-subtle);
+  }
+  .duplicate-feed-row {
+    display: flex;
+    align-items: center;
+    gap: var(--space-inline-sm);
+    padding: var(--space-inset-sm);
+    border-block-end: 1px solid var(--color-border-subtle);
+  }
+  .duplicate-feed-row:last-child {
+    border-block-end: none;
+  }
+  .duplicate-feed-row .text {
+    flex: 1;
+    min-width: 0;
+  }
+  .duplicate-feed-row .title,
+  .duplicate-feed-row .meta {
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+  }
+  .duplicate-feed-row .title {
+    font-weight: var(--font-weight-medium);
+  }
+  .duplicate-feed-row .meta {
+    color: var(--color-text-muted);
+    font-size: var(--font-size-caption);
+  }
+  .duplicate-feed-row .row-actions {
     flex: none;
     display: flex;
     gap: var(--space-inline-xs);

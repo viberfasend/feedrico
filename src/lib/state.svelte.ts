@@ -470,6 +470,10 @@ export class AppState {
     return api.feedHealth();
   }
 
+  duplicateFeeds() {
+    return api.duplicateFeeds();
+  }
+
   emptyFolders() {
     return api.emptyFolders();
   }
