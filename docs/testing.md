@@ -42,7 +42,7 @@ webview libraries, unlike the Tauri shell. That also keeps the PR job on cheap r
 | `review.yml` | `pull_request`, `workflow_dispatch` | GitHub-hosted | see below |
 | `codeql.yml` | `pull_request`, `workflow_dispatch` | GitHub-hosted | CodeQL for JavaScript/TypeScript and Rust, uploads to code scanning |
 | `perf.yml` | weekly cron + dispatch | Blacksmith (billed) | performance budgets report (never gates) |
-| `release.yml` | `v*` tags | mixed | draft release + packages |
+| `release.yml` | `workflow_dispatch` only | Blacksmith (billed) for Linux; GitHub-hosted for the rest | version from the commits, packages, GitHub Release |
 
 `review.yml` jobs, all on `ubuntu-latest`:
 
