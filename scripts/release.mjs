@@ -2,12 +2,14 @@
 //
 //   node scripts/release.mjs next [bump]      print the next version, from the commits since the last tag
 //   node scripts/release.mjs prepare [bump]   set that version and add it to CHANGELOG.md; prints it
+//   node scripts/release.mjs requested 0.2.0 [before after]
+//                                             print whether that push holds the release commit
 //   node scripts/release.mjs notes 0.2.0      print release notes from that version's CHANGELOG.md section
 //   node scripts/release.mjs version 0.2.0    set the version in every file that carries it
 //   node scripts/release.mjs check v0.2.0     fail unless every file matches the tag
 //
 // `bump` is auto (default), patch, minor or major. The Release PR workflow runs `prepare`, the
-// Release workflow `notes` and `check`. The next version comes from the tags, not from the files.
+// Release workflow `requested`, `notes` and `check`. The next version comes from the tags, not from the files.
 
 import { execFileSync } from 'node:child_process';
 import { existsSync, readFileSync, writeFileSync } from 'node:fs';
@@ -239,6 +241,27 @@ function commitsIn(range) {
     });
 }
 
+/**
+ * Whether the push `before..after` holds the commit `chore(release): <version>`. Commits may sit on
+ * top of it (a changelog edit, merged by rebase). Without a usable `before` (all zeros for a new
+ * branch, or gone after a force push) only the head commit counts.
+ */
+function releaseRequested(version, before, after = 'HEAD') {
+  assertVersion(version);
+  let known = Boolean(before) && !/^0+$/.test(before);
+  if (known) {
+    try {
+      execFileSync('git', ['cat-file', '-e', `${before}^{commit}`], { cwd: root, stdio: 'ignore' });
+    } catch {
+      known = false;
+    }
+  }
+  const range = known ? [`${before}..${after}`] : ['-1', after];
+  return git('log', '--format=%s', ...range)
+    .split('\n')
+    .includes(`chore(release): ${version}`);
+}
+
 const today = () => new Date().toISOString().slice(0, 10);
 
 function writeVersion(version) {
@@ -267,7 +290,7 @@ function assertFilesMatch(tag) {
   if (errors.length) process.exit(1);
 }
 
-function main([command, arg]) {
+function main([command, arg, ...rest]) {
   if (command === 'next') {
     console.log(versionFromCommits(arg));
   } else if (command === 'prepare') {
@@ -282,12 +305,14 @@ function main([command, arg]) {
   } else if (command === 'check' && arg) {
     assertFilesMatch(arg);
     console.log(`All files carry ${arg}.`);
+  } else if (command === 'requested' && arg) {
+    console.log(releaseRequested(arg, ...rest));
   } else if (command === 'notes' && arg) {
     const changes = changelogSection(read(CHANGELOG), arg);
     if (!changes) throw new Error(`${CHANGELOG} has no section for ${arg}.`);
     process.stdout.write(releaseNotes(changes, arg, read('.github/release-notes.md')));
   } else {
-    console.error('usage: node scripts/release.mjs next [bump] | prepare [bump] | notes <x.y.z> | version <x.y.z> | check <vX.Y.Z>');
+    console.error('usage: node scripts/release.mjs next [bump] | prepare [bump] | requested <x.y.z> [before after] | notes <x.y.z> | version <x.y.z> | check <vX.Y.Z>');
     process.exit(2);
   }
 }

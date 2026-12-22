@@ -71,9 +71,8 @@ jobs:
           package and, after approval in the \`release\` environment, publishes the GitHub Release
           and the \`v$VERSION\` tag.
 
-          - You may edit the \`CHANGELOG.md\` section here; it becomes the release notes. Use the
-            commit message \`$title\` for the edit: with another message as the last commit,
-            merging releases nothing until you run the Release workflow by hand.
+          - You may edit the \`CHANGELOG.md\` section here, as an extra commit; it becomes the
+            release notes. Keep the commit \`$title\` as it is: its subject starts the release.
           - If \`main\` moved since this was opened, run Release PR again before merging.
           - Running Release PR again replaces this branch and overwrites your edits.
           BODY

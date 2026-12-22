@@ -1,8 +1,8 @@
 name: Release
 
 # Runs on every push to main and releases only when that push is a merged release PR
-# (release-pr.yml): the version in package.json has no tag yet and the head commit is
-# `chore(release): …`. Every other push ends after the cheap `plan` job. Run it by hand on main to
+# (release-pr.yml): the version in package.json has no tag yet and the push contains the commit
+# `chore(release): <that version>`. Every other push ends after the cheap `plan` job. Run it by hand on main to
 # retry a failed release (docs/releasing.md). Publishing the GitHub Release creates the tag, and
 # the release appears only after every package has been built.
 on:
@@ -39,18 +39,21 @@ jobs:
           node-version: 24
       - name: Compare the version with the tags
         id: plan
+        env:
+          BEFORE: ${{ github.event.before }}
+          AFTER: ${{ github.sha }}
         run: |
           version="$(node -p "require('./package.json').version")"
-          subject="$(git log -1 --format=%s)"
+          requested="$(node scripts/release.mjs requested "$version" "$BEFORE" "$AFTER")"
           release=false
           if git rev-parse --quiet --verify "refs/tags/v$version" > /dev/null; then
             echo "v$version is already released." >> "$GITHUB_STEP_SUMMARY"
-          elif [ "$GITHUB_EVENT_NAME" = workflow_dispatch ] || [[ "$subject" == "chore(release): "* ]]; then
+          elif [ "$GITHUB_EVENT_NAME" = workflow_dispatch ] || [ "$requested" = true ]; then
             node scripts/release.mjs notes "$version" > release-notes.md
             release=true
             { echo "# Feedrico $version"; echo; cat release-notes.md; } >> "$GITHUB_STEP_SUMMARY"
           else
-            echo "v$version has no tag, but this is not a release commit." >> "$GITHUB_STEP_SUMMARY"
+            echo "v$version has no tag, but this push has no release commit." >> "$GITHUB_STEP_SUMMARY"
           fi
           echo "version=$version" >> "$GITHUB_OUTPUT"
           echo "release=$release" >> "$GITHUB_OUTPUT"

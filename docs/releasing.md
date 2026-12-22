@@ -35,8 +35,8 @@ Gatekeeper.
    with the version in every file and a new section in [`CHANGELOG.md`](../CHANGELOG.md). It also
    starts CI on that branch.
 3. Check the changelog section; it becomes the release notes. Rewrite unclear lines in the pull
-   request if you like, committing with the message `chore(release): X.Y.Z`. With another message as
-   the last commit, merging releases nothing until you run Release by hand.
+   request if you like: an extra commit is fine (use `docs:` or similar, so commitlint passes on
+   `main`). Keep the commit `chore(release): X.Y.Z` itself.
 4. Merge by rebase.
 5. **Release** (`.github/workflows/release.yml`) builds the packages and waits for your approval in
    the `release` environment. Before approving, you can download the packages from the run and
@@ -48,7 +48,7 @@ extra commits ship in this release without appearing in any changelog. Running i
 `release/next`, including your edits.
 
 Release runs on every push to `main`, but builds only if the version in `package.json` has no tag
-and the head commit is `chore(release): …`. Other pushes end after one short GitHub-hosted job. A
+and the push contains the commit `chore(release): X.Y.Z` for that version. Other pushes end after one short GitHub-hosted job. A
 release uses one Blacksmith Linux runner; Windows and macOS run on free GitHub-hosted ones.
 
 ## Version
