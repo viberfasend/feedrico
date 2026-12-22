@@ -1,5 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import {
+  addMissingReleases,
+  bumpFor,
   checkTag,
   parseCommit,
   releaseNotes,
@@ -8,6 +10,7 @@ import {
   setJsonVersion,
   setMetainfoRelease,
   latestMetainfoVersion,
+  nextVersion,
 } from './release.mjs';
 
 const cargoToml = `[package]
@@ -84,6 +87,48 @@ describe('AppStream releases', () => {
 
   it('rejects anything that is not x.y.z', () => {
     expect(() => setMetainfoRelease(metainfo, '1.0', '2026-12-01')).toThrow();
+  });
+});
+
+describe('AppStream history', () => {
+  it('adds tagged releases that are missing, newest first', () => {
+    const out = addMissingReleases(metainfo, [
+      { version: '0.1.0', date: '2026-11-13' },
+      { version: '0.2.0', date: '2026-12-01' },
+      { version: '0.3.0', date: '2026-12-05' },
+    ]);
+    expect([...out.matchAll(/<release version="([^"]*)"/g)].map((m) => m[1])).toEqual(['0.3.0', '0.2.0', '0.1.0']);
+  });
+});
+
+describe('the next version', () => {
+  const commit = (subject, body = '') => ({ subject, body });
+  const fix = commit('fix(ui): a');
+  const feat = commit('feat(feeds): b');
+  const breaking = commit('feat(library)!: c');
+
+  it('takes the highest bump the commits ask for', () => {
+    expect(nextVersion('0.6.1', [fix, commit('docs: x')])).toBe('0.6.2');
+    expect(nextVersion('0.6.1', [commit('perf(core): x')])).toBe('0.6.2');
+    expect(nextVersion('0.6.1', [fix, feat, fix])).toBe('0.7.0');
+    expect(nextVersion('1.2.3', [feat, breaking])).toBe('2.0.0');
+    expect(nextVersion('1.2.3', [commit('fix: x', 'Why.\n\nBREAKING CHANGE: y')])).toBe('2.0.0');
+  });
+
+  it('keeps breaking changes at a minor bump on 0.x', () => {
+    expect(nextVersion('0.6.1', [breaking])).toBe('0.7.0');
+  });
+
+  it('ignores the website and refuses to release nothing', () => {
+    expect(bumpFor([commit('feat(site): x'), commit('chore(deps): y')], '0.6.1')).toBeNull();
+    expect(() => nextVersion('0.6.1', [commit('docs: x')])).toThrow('Pick a bump');
+    expect(() => nextVersion('0.6.1', [], 'patch')).toThrow('nothing to release');
+  });
+
+  it('lets a person choose the bump', () => {
+    expect(nextVersion('0.6.1', [commit('chore(deps): y')], 'patch')).toBe('0.6.2');
+    expect(nextVersion('0.6.1', [fix], 'major')).toBe('1.0.0');
+    expect(() => nextVersion('0.6.1', [fix], 'huge')).toThrow();
   });
 });
 

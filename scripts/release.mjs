@@ -1,8 +1,12 @@
 // Release helpers (see docs/releasing.md).
 //
+//   node scripts/release.mjs next [bump]     print the next version, from the commits since the last tag
+//   node scripts/release.mjs notes 0.2.0     print release notes for the commits since the last tag
 //   node scripts/release.mjs version 0.2.0   set the version in every file that carries it
 //   node scripts/release.mjs check v0.2.0    fail unless every file matches the tag
-//   node scripts/release.mjs notes v0.2.0    print release notes for the tag (Conventional Commits)
+//
+// `bump` is auto (default), patch, minor or major. The release workflow runs all four; the version
+// files are set in the build only and never committed, so the tags are what counts.
 
 import { execFileSync } from 'node:child_process';
 import { readFileSync, writeFileSync } from 'node:fs';
@@ -60,6 +64,13 @@ export function setMetainfoRelease(text, version, date) {
   return text.replace(/(<releases>\n)(\s*)/, `$1$2${entry}\n$2`);
 }
 
+/** Adds the tagged releases the metainfo doesn't list yet; `releases` is oldest first. */
+export function addMissingReleases(text, releases) {
+  return releases
+    .filter(({ version }) => !text.includes(`<release version="${version}"`))
+    .reduce((out, { version, date }) => setMetainfoRelease(out, version, date), text);
+}
+
 /** Problems with releasing `tag` given the version found in each file; empty when fine. */
 export function checkTag(tag, versions) {
   const version = tag.replace(/^v/, '');
@@ -89,10 +100,43 @@ const SECTIONS = [
   ['Faster', 'perf'],
 ];
 
+/** Commits that ship with the app; the website (scope `site`) is deployed separately. */
+const appCommits = (commits) => commits.map(parseCommit).filter((c) => c && c.scope !== 'site');
+
+/**
+ * The bump the commits ask for, `null` when none of them reaches users. On 0.x a breaking change
+ * is a minor bump: going to 1.0.0 is a decision, not something a commit triggers.
+ */
+export function bumpFor(commits, previous) {
+  const parsed = appCommits(commits);
+  if (parsed.some((c) => c.breaking)) return previous.startsWith('0.') ? 'minor' : 'major';
+  if (parsed.some((c) => c.type === 'feat')) return 'minor';
+  if (parsed.some((c) => c.type === 'fix' || c.type === 'perf')) return 'patch';
+  return null;
+}
+
+/** The version after `previous`; `bump` is `auto` (from the commits) or an explicit choice. */
+export function nextVersion(previous, commits, bump = 'auto') {
+  assertVersion(previous);
+  const [major, minor, patch] = previous.split('.').map(Number);
+  if (!commits.length) throw new Error(`No commits since ${previous}, nothing to release.`);
+  switch (bump === 'auto' ? bumpFor(commits, previous) : bump) {
+    case 'major':
+      return `${major + 1}.0.0`;
+    case 'minor':
+      return `${major}.${minor + 1}.0`;
+    case 'patch':
+      return `${major}.${minor}.${patch + 1}`;
+    case null:
+      throw new Error(`No feat, fix, perf or breaking change since ${previous}. Pick a bump to release anyway.`);
+    default:
+      throw new Error(`${bump} is not auto, patch, minor or major`);
+  }
+}
+
 /** Release notes from the commits since the last tag, filled into `template`. */
 export function releaseNotes(commits, version, template) {
-  // The website (scope `site`) ships separately, not with the app.
-  const parsed = commits.map(parseCommit).filter((c) => c && c.scope !== 'site');
+  const parsed = appCommits(commits);
   const blocks = [];
   const breaking = parsed.filter((c) => c.breaking).map((c) => c.breaking);
   if (breaking.length) blocks.push(section('Breaking changes', breaking));
@@ -113,7 +157,8 @@ function section(title, items) {
 
 // --- command line -------------------------------------------------------------------------
 
-const read = (file) => readFileSync(new URL(file, `file://${root}`), 'utf8');
+// Git on the Windows runner checks out CRLF; the patterns above expect LF.
+const read = (file) => readFileSync(new URL(file, `file://${root}`), 'utf8').replaceAll('\r\n', '\n');
 const write = (file, text) => writeFileSync(new URL(file, `file://${root}`), text);
 const git = (...args) => execFileSync('git', args, { cwd: root, encoding: 'utf8' });
 
@@ -135,18 +180,23 @@ function currentVersions() {
   return versions;
 }
 
-function commitsFor(tag) {
-  let range = tag;
-  try {
-    const previous = execFileSync('git', ['describe', '--tags', '--abbrev=0', `${tag}^`], {
-      cwd: root,
-      encoding: 'utf8',
-      stdio: ['ignore', 'pipe', 'ignore'],
-    });
-    range = `${previous.trim()}..${tag}`;
-  } catch {
-    // First release: everything up to the tag.
-  }
+/** Every released version with its date, oldest first. */
+function taggedReleases() {
+  return git('for-each-ref', 'refs/tags/v*', '--sort=v:refname', '--format=%(refname:short) %(creatordate:short)')
+    .split('\n')
+    .map((line) => line.trim().split(' '))
+    .filter(([tag]) => VERSION.test(tag.slice(1)))
+    .map(([tag, date]) => ({ version: tag.slice(1), date }));
+}
+
+function lastVersion() {
+  const last = taggedReleases().at(-1);
+  if (!last) throw new Error('No vX.Y.Z tag found. Fetch the tags first: git fetch --tags');
+  return last.version;
+}
+
+function commitsSince(version) {
+  const range = `v${version}..HEAD`;
   return git('log', '--format=%s%x1f%b%x1e', range)
     .split('\x1e')
     .map((entry) => entry.trim())
@@ -158,12 +208,16 @@ function commitsFor(tag) {
 }
 
 function main([command, arg]) {
-  if (command === 'version' && arg) {
+  if (command === 'next') {
+    const previous = lastVersion();
+    console.log(nextVersion(previous, commitsSince(previous), arg));
+  } else if (command === 'version' && arg) {
     for (const file of JSON_FILES) write(file, setJsonVersion(read(file), arg));
     for (const file of CARGO_FILES) write(file, setCargoPackageVersion(read(file), arg));
     write('Cargo.lock', setCargoLockVersion(read('Cargo.lock'), OWN_CRATES, arg));
     const today = new Date().toISOString().slice(0, 10);
-    write(METAINFO, setMetainfoRelease(read(METAINFO), arg, today));
+    const listed = addMissingReleases(read(METAINFO), taggedReleases());
+    write(METAINFO, setMetainfoRelease(listed, arg, today));
     console.log(`Version set to ${arg}.`);
   } else if (command === 'check' && arg) {
     const errors = checkTag(arg, currentVersions());
@@ -172,9 +226,9 @@ function main([command, arg]) {
     console.log(`All files carry ${arg}.`);
   } else if (command === 'notes' && arg) {
     const template = read('.github/release-notes.md');
-    process.stdout.write(releaseNotes(commitsFor(arg), arg.replace(/^v/, ''), template));
+    process.stdout.write(releaseNotes(commitsSince(lastVersion()), arg, template));
   } else {
-    console.error('usage: node scripts/release.mjs version <x.y.z> | check <vX.Y.Z> | notes <vX.Y.Z>');
+    console.error('usage: node scripts/release.mjs next [bump] | notes <x.y.z> | version <x.y.z> | check <vX.Y.Z>');
     process.exit(2);
   }
 }

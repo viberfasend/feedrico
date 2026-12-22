@@ -1,8 +1,9 @@
 # Releasing Feedrico
 
-A release is a `vX.Y.Z` tag. Pushing it runs `.github/workflows/release.yml`, which builds every
-package and attaches it to a **draft** GitHub Release. Nothing is public until you publish the
-draft, and "Check for updates" in the app only sees published releases.
+Releases are one click: run the **Release** workflow (`.github/workflows/release.yml`) on `main`.
+It works out the version from the commits, builds every package and publishes the GitHub Release,
+which creates the `vX.Y.Z` tag. It never runs by itself. "Check for updates" in the app sees the
+release as soon as it is published.
 
 ## Packages
 
@@ -29,43 +30,49 @@ Gatekeeper.
 
 ## Steps
 
-1. Pick the version from the commits since the last tag (Conventional Commits): a `feat` means
-   a minor bump, only `fix`/`perf` a patch, a breaking change a major bump (minor while we are
-   on 0.x).
-2. Set it everywhere and commit on a branch, then merge it through a PR like any change:
+Actions → Release → Run workflow, or:
 
-   ```sh
-   node scripts/release.mjs version 0.2.0
-   git commit -am "chore(release): 0.2.0"
-   ```
+```sh
+gh workflow run release.yml --ref main               # build and publish
+gh workflow run release.yml --ref main -f mode=draft # build, then review before publishing
+gh workflow run release.yml --ref main -f mode=plan  # only show the version and notes
+```
 
-   It updates `package.json`, `package-lock.json`, `src-tauri/tauri.conf.json` (the version the
-   update check compares), both `Cargo.toml` files and `Cargo.lock`. It also adds a `<release>`
-   entry (today's date) to the `.deb`'s AppStream metainfo, which App Center shows as the
-   version history; the tag check fails if that entry is missing.
-3. Tag the merged commit on `main` and push the tag:
+`plan` builds nothing, so it costs no Blacksmith minutes. The other two use one Blacksmith Linux
+runner; Windows and macOS run on free GitHub-hosted ones.
 
-   ```sh
-   git switch main && git pull
-   git tag v0.2.0 && git push origin v0.2.0
-   ```
+Use `draft` when the release deserves a look first, such as a breaking Library format change:
+smoke-test the package for your own system (for the `.deb`: upgrade over the previous release with
+`sudo apt install ./…deb`), try Portable Mode, rewrite unclear notes, then publish the draft on
+GitHub. The tag is created at that moment.
 
-4. The workflow fails early if any file disagrees with the tag. Otherwise it drafts the release
-   with notes from `.github/release-notes.md`, filled by `node scripts/release.mjs notes v0.2.0`
-   (breaking changes, then `feat`, `fix` and `perf` subjects; website commits are left out).
-5. When all three builds are attached, check the draft:
-   - five files: AppImage, `.deb`, `-setup.exe`, `-portable.exe`, `.dmg`
-   - rewrite the generated notes where a subject doesn't make sense to a reader
-   - smoke-test at least the package for your own system (for the `.deb`: upgrade over the
-     previous release with `sudo apt install ./…deb`), and Portable Mode with an empty
-     `Feedrico Library` folder next to the AppImage or portable `.exe`
-6. Publish the draft.
+## Version
 
-If a build fails, fix it on `main`, delete the draft and the tag (`git push --delete origin
-v0.2.0`), and tag again. Re-running a failed job uploads into the same draft (`--clobber`).
+The last `v*` tag plus the highest bump among the commits since then:
+
+| Commits | Bump |
+|---|---|
+| breaking change (`!` or `BREAKING CHANGE:`) | major, but minor while we are on 0.x |
+| `feat` | minor |
+| `fix`, `perf` | patch |
+| anything else, and everything with scope `site` | none: the workflow refuses to release |
+
+The `bump` input overrides this, for example `-f bump=patch` for a release with only dependency
+updates, or `-f bump=major` for 1.0.0. To see the next version locally:
+`git fetch --tags && node scripts/release.mjs next`.
+
+**The version in the repository is not kept up to date.** The workflow sets it in the build's own
+checkout (`node scripts/release.mjs version`), so releasing needs no version commit or PR. The
+files on `main` keep the version they last had, and so do local builds. The tags are what counts.
+The `.deb`'s AppStream version history is completed from the tags in the same step.
+
+## If something fails
+
+Nothing is published unless all three builds succeed. Re-run the failed jobs, or fix the problem on
+`main` and start a new run: it works out the same version again and replaces a leftover draft.
 
 ## Library format changes
 
 A release that bumps the Library format version is breaking for older apps (`feat(library)!`).
-Walk the version scenario matrix A–E in [`personas.md`](personas.md) before tagging, and keep
+Walk the version scenario matrix A–E in [`personas.md`](personas.md) before releasing, and keep
 the breaking change text readable: it becomes the first section of the release notes.
