@@ -66,9 +66,7 @@ The `bump` input overrides this, for example `-f bump=patch` for a release with 
 updates. 1.0.0 only happens with `-f bump=major`. To see the next version locally:
 `git fetch --tags && node scripts/release.mjs next`.
 
-The version comes from the tags, not from the files. If a tagged release is missing from
-`CHANGELOG.md` or the `.deb`'s AppStream history (0.7.0 was released without a version commit), the
-next release PR adds it.
+The next version is counted from the last tag, not from the version in the files.
 
 ## If something fails
 

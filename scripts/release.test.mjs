@@ -222,10 +222,9 @@ describe('CHANGELOG.md', () => {
     expect(changelogSection(log, '0.3.0')).toBeUndefined();
   });
 
-  it('keeps the newest version first, comparing numbers', () => {
+  it('puts the new version first', () => {
     const versions = (text) => [...text.matchAll(/^## \[([^\]]+)\]/gm)].map((m) => m[1]);
     expect(versions(addChangelogSection(log, '0.11.0', '2026-12-02', '- x'))).toEqual(['0.11.0', '0.10.0', '0.2.0']);
-    expect(versions(addChangelogSection(log, '0.3.0', '2026-12-02', '- x'))).toEqual(['0.10.0', '0.3.0', '0.2.0']);
     expect(versions(addChangelogSection('# Changelog\n', '0.1.0', '2026-12-02', '- x'))).toEqual(['0.1.0']);
   });
 });

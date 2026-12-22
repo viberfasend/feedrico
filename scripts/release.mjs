@@ -170,15 +170,13 @@ export function changelogSection(text, version) {
   return text.slice(start, headings[at + 1]?.index).trim();
 }
 
-const isOlder = (a, b) => a.localeCompare(b, 'en', { numeric: true }) < 0;
-
-/** Adds the section of `version` above all older ones. */
+/** Adds the section of the new `version` above the earlier ones. */
 export function addChangelogSection(text, version, date, changes) {
   assertVersion(version);
   const entry = `## [${version}] - ${date}\n\n${changes}\n`;
-  const older = [...text.matchAll(HEADING)].find((heading) => isOlder(heading[1], version));
-  if (!older) return `${text.trimEnd()}\n\n${entry}`;
-  return `${text.slice(0, older.index)}${entry}\n${text.slice(older.index)}`;
+  const at = text.search(new RegExp(HEADING.source, 'm'));
+  if (at < 0) return `${text.trimEnd()}\n\n${entry}`;
+  return `${text.slice(0, at)}${entry}\n${text.slice(at)}`;
 }
 
 /** The GitHub Release text: a version's changelog section, filled into `template`. */
@@ -251,16 +249,10 @@ function writeVersion(version) {
   write(METAINFO, setMetainfoRelease(listed, version, today()));
 }
 
-/** Adds `version`, and every tagged release the changelog lacks, from the commits. */
+/** Adds the section of `version`, from the commits since the last tag. */
 function writeChangelog(version) {
-  let text = existsSync(new URL(CHANGELOG, `file://${root}`)) ? read(CHANGELOG) : CHANGELOG_HEADER;
-  const releases = taggedReleases();
-  releases.forEach((release, i) => {
-    if (changelogSection(text, release.version) !== undefined) return;
-    const range = i ? `v${releases[i - 1].version}..v${release.version}` : `v${release.version}`;
-    text = addChangelogSection(text, release.version, release.date, renderChanges(commitsIn(range)));
-  });
-  const changes = renderChanges(commitsIn(`v${releases.at(-1).version}..HEAD`));
+  const text = existsSync(new URL(CHANGELOG, `file://${root}`)) ? read(CHANGELOG) : CHANGELOG_HEADER;
+  const changes = renderChanges(commitsIn(`v${lastVersion()}..HEAD`));
   write(CHANGELOG, addChangelogSection(text, version, today(), changes));
 }
 

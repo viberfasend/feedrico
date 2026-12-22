@@ -94,17 +94,17 @@ describe('release.mjs prepare', () => {
     expect(run('notes', '0.1.1').stdout).toContain('No user-facing changes.');
   });
 
-  // 0.2.0 was released without a version commit: the files still say 0.1.0.
-  it('takes the version from the tags and fills in releases the files lack', () => {
+  it('adds only the commits since the last tag, above the earlier sections', () => {
     commit('feat(ui): in 0.2.0');
+    expect(run('prepare').stdout).toBe('0.2.0\n');
+    git('add', '-A');
+    commit('chore(release): 0.2.0');
     git('tag', 'v0.2.0');
     commit('fix(ui): after 0.2.0');
     expect(run('prepare').stdout).toBe('0.2.1\n');
     const changelog = read('CHANGELOG.md');
     expect(changelog.indexOf('[0.2.1]')).toBeLessThan(changelog.indexOf('[0.2.0]'));
     expect(changelog.indexOf('[0.2.0]')).toBeLessThan(changelog.indexOf('[0.1.0]'));
-    expect(run('notes', '0.2.0').stdout).toContain('- In 0.2.0');
-    expect(run('notes', '0.2.0').stdout).not.toContain('After');
     expect(run('notes', '0.2.1').stdout).not.toContain('In 0.2.0');
     expect(read('src-tauri/linux/de.andi1984.feedrico.metainfo.xml')).toMatch(/0\.2\.1[\s\S]*0\.2\.0[\s\S]*0\.1\.0/);
   });
