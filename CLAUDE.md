@@ -21,7 +21,9 @@ shell (`src-tauri`) and a Svelte 5 UI (`src`). All user state lives in one porta
 - Prefer the simple, predictable rule over clever automation.
 - Batch work on one branch; commit locally and push once per batch. Linux CI runs on billed
   Blacksmith runners: CI runs on pull requests only (not again on `main`), performance weekly,
-  releases only when started by hand (`docs/releasing.md`). Don't add triggers that rerun billed jobs.
+  releases only when a release pull request is merged (`docs/releasing.md`). Don't add triggers
+  that rerun billed jobs. The only required check is `CI passed`; keep every `ci.yml` job in its
+  `needs`.
 - Rust needs `PATH=/snap/bin:$PATH` on this machine.
 
 ## Commit messages
@@ -43,8 +45,12 @@ BREAKING CHANGE: what breaks and what to do      (or `type!:` in the header)
   `ci`, `deps`, `release`, `site` (the public website in `site/`).
 - A change to the Library format is breaking for older apps: mark it `feat(library)!` with a
   `BREAKING CHANGE:` footer and walk the persona version matrix A–E.
-- GitHub merges by rebase only, so every commit lands on `main` as written. Keep each commit
-  meaningful on its own.
+- GitHub squash merges only. The PR title becomes the commit on `main` and drives the version and
+  the release notes, so it must be a valid Conventional Commit (at most 80 characters including
+  the ` (#123)` GitHub adds).
+- One user-facing change per PR: a squashed PR gives one changelog line.
+- A breaking change needs `!` in the PR title and a `BREAKING CHANGE:` footer in the PR
+  description, which becomes the commit body: its own paragraph, starting at the line start.
 
 ## Checks before committing
 

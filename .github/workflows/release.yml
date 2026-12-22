@@ -1,62 +1,62 @@
 name: Release
 
-# Started by hand only: Actions → Release → Run workflow, on main (docs/releasing.md).
-# The version and the notes come from the Conventional Commits since the last v* tag. Nothing is
-# committed to main: each build sets the version in its own checkout, and publishing the GitHub
-# Release creates the tag. The release appears only after every package has been built.
+# Runs on every push to main and releases only when that push is a merged release PR
+# (release-pr.yml): the version in package.json has no tag yet and the head commit is
+# `chore(release): <that version>`, plus the ` (#123)` a squash merge adds. Every other push ends
+# after the cheap `plan` job. Run it by hand on main to
+# retry a failed release (docs/releasing.md). Publishing the GitHub Release creates the tag, and
+# the release appears only after every package has been built.
 on:
+  push:
+    branches: [main]
   workflow_dispatch:
-    inputs:
-      mode:
-        description: 'publish: release it. draft: build, but wait for a review. plan: only show version and notes'
-        type: choice
-        default: publish
-        options: [publish, draft, plan]
-      bump:
-        description: 'Version bump (auto: from the commits)'
-        type: choice
-        default: auto
-        options: [auto, patch, minor, major]
 
 permissions:
   contents: read
-
-concurrency:
-  group: release
-  cancel-in-progress: false
 
 env:
   CARGO_TERM_COLOR: always
 
 jobs:
   plan:
-    name: Work out version and notes
+    name: Is there a release to build?
     runs-on: ubuntu-latest
     timeout-minutes: 10
     outputs:
-      version: ${{ steps.version.outputs.version }}
+      release: ${{ steps.plan.outputs.release }}
+      version: ${{ steps.plan.outputs.version }}
     steps:
       - name: Refuse to release from anywhere but main
-        if: inputs.mode != 'plan' && github.ref != 'refs/heads/main'
+        if: github.ref != 'refs/heads/main'
         run: |
           echo "::error::Releases are cut from main, this run is on $GITHUB_REF_NAME."
           exit 1
       - uses: actions/checkout@v7
         with:
+          # All tags.
           fetch-depth: 0
       - uses: actions/setup-node@v7
         with:
           node-version: 24
-      - name: Next version from Conventional Commits
-        id: version
-        env:
-          BUMP: ${{ inputs.bump }}
+      - name: Compare the version with the tags
+        id: plan
         run: |
-          version="$(node scripts/release.mjs next "$BUMP")"
-          node scripts/release.mjs notes "$version" > release-notes.md
+          version="$(node -p "require('./package.json').version")"
+          requested="$(node scripts/release.mjs requested "$version")"
+          release=false
+          if git rev-parse --quiet --verify "refs/tags/v$version" > /dev/null; then
+            echo "v$version is already released." >> "$GITHUB_STEP_SUMMARY"
+          elif [ "$GITHUB_EVENT_NAME" = workflow_dispatch ] || [ "$requested" = true ]; then
+            node scripts/release.mjs notes "$version" > release-notes.md
+            release=true
+            { echo "# Feedrico $version"; echo; cat release-notes.md; } >> "$GITHUB_STEP_SUMMARY"
+          else
+            echo "v$version has no tag, but this is not its release commit." >> "$GITHUB_STEP_SUMMARY"
+          fi
           echo "version=$version" >> "$GITHUB_OUTPUT"
-          { echo "# Feedrico $version"; echo; cat release-notes.md; } >> "$GITHUB_STEP_SUMMARY"
+          echo "release=$release" >> "$GITHUB_OUTPUT"
       - uses: actions/upload-artifact@v7
+        if: steps.plan.outputs.release == 'true'
         with:
           name: release-notes
           path: release-notes.md
@@ -64,7 +64,7 @@ jobs:
   build:
     name: Package for ${{ matrix.name }}
     needs: plan
-    if: inputs.mode != 'plan'
+    if: needs.plan.outputs.release == 'true'
     strategy:
       fail-fast: false
       matrix:
@@ -88,9 +88,6 @@ jobs:
       VERSION: ${{ needs.plan.outputs.version }}
     steps:
       - uses: actions/checkout@v7
-        with:
-          # The .deb lists earlier releases, which come from the tags.
-          fetch-depth: 0
       - name: Linux webview dependencies
         if: runner.os == 'Linux'
         run: |
@@ -105,11 +102,9 @@ jobs:
           node-version: 24
           cache: npm
       - run: npm ci
-      - name: Set the version in this checkout
+      - name: Every file carries the version
         shell: bash
-        run: |
-          node scripts/release.mjs version "$VERSION"
-          node scripts/release.mjs check "v$VERSION"
+        run: node scripts/release.mjs check "v$VERSION"
       - name: Build
         env:
           # linuxdeploy is itself an AppImage; runners have no FUSE.
@@ -135,17 +130,22 @@ jobs:
           if-no-files-found: error
 
   release:
-    name: Create the GitHub Release (${{ inputs.mode }})
+    name: Publish the GitHub Release
     needs: [plan, build]
     runs-on: ubuntu-latest
     timeout-minutes: 15
+    # Limited to main and waits for the owner's approval (repository settings).
+    environment: release
+    # Only here, so that ordinary pushes to main can't cancel a release that waits its turn.
+    concurrency:
+      group: release
+      cancel-in-progress: false
     permissions:
       contents: write
     env:
       GH_TOKEN: ${{ github.token }}
       GH_REPO: ${{ github.repository }}
       VERSION: ${{ needs.plan.outputs.version }}
-      MODE: ${{ inputs.mode }}
     steps:
       - uses: actions/download-artifact@v8
         with:
@@ -176,7 +176,5 @@ jobs:
           # Uploads into a draft first, then publishes; publishing creates the tag on this commit.
           gh release create "$tag" packages/* --draft --target "$GITHUB_SHA" \
             --title "Feedrico $VERSION" --notes-file release-notes.md
-          if [ "$MODE" = publish ]; then
-            gh release edit "$tag" --draft=false --latest
-          fi
+          gh release edit "$tag" --draft=false --latest
           gh release view "$tag" --json url --jq .url >> "$GITHUB_STEP_SUMMARY"

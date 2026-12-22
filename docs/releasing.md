@@ -1,9 +1,9 @@
 # Releasing Feedrico
 
-Releases are one click: run the **Release** workflow (`.github/workflows/release.yml`) on `main`.
-It works out the version from the commits, builds every package and publishes the GitHub Release,
-which creates the `vX.Y.Z` tag. It never runs by itself. "Check for updates" in the app sees the
-release as soon as it is published.
+A release takes two steps: run the **Release PR** workflow, then merge the pull request it opens.
+Merging runs the **Release** workflow, which builds every package and, once you approve it, publishes
+the GitHub Release. That creates the `vX.Y.Z` tag. "Check for updates" in the app sees the release
+as soon as it is published.
 
 ## Packages
 
@@ -30,21 +30,25 @@ Gatekeeper.
 
 ## Steps
 
-Actions → Release → Run workflow, or:
+1. Actions → **Release PR** → Run workflow on `main`, or `gh workflow run release-pr.yml --ref main`.
+2. It opens (or updates) the pull request `chore(release): X.Y.Z` from the branch `release/next`,
+   with the version in every file and a new section in [`CHANGELOG.md`](../CHANGELOG.md). It also
+   starts CI on that branch.
+3. Check the changelog section; it becomes the release notes. Rewrite unclear lines in the pull
+   request if you like, in extra commits.
+4. Squash and merge, keeping the title `chore(release): X.Y.Z`.
+5. **Release** (`.github/workflows/release.yml`) builds the packages and waits for your approval in
+   the `release` environment. Before approving, you can download the packages from the run and
+   smoke-test the one for your system (for the `.deb`: upgrade over the previous release with
+   `sudo apt install ./…deb`) and Portable Mode. Do that for a breaking Library format change.
 
-```sh
-gh workflow run release.yml --ref main               # build and publish
-gh workflow run release.yml --ref main -f mode=draft # build, then review before publishing
-gh workflow run release.yml --ref main -f mode=plan  # only show the version and notes
-```
+If `main` moved after the release PR was opened, run Release PR again before merging: otherwise the
+extra commits ship in this release without appearing in any changelog. Running it again replaces
+`release/next`, including your edits.
 
-`plan` builds nothing, so it costs no Blacksmith minutes. The other two use one Blacksmith Linux
-runner; Windows and macOS run on free GitHub-hosted ones.
-
-Use `draft` when the release deserves a look first, such as a breaking Library format change:
-smoke-test the package for your own system (for the `.deb`: upgrade over the previous release with
-`sudo apt install ./…deb`), try Portable Mode, rewrite unclear notes, then publish the draft on
-GitHub. The tag is created at that moment.
+Release runs on every push to `main`, but builds only if the version in `package.json` has no tag
+and the head commit is `chore(release): X.Y.Z` for that version (with or without ` (#123)`). Other pushes end after one short GitHub-hosted job. A
+release uses one Blacksmith Linux runner; Windows and macOS run on free GitHub-hosted ones.
 
 ## Version
 
@@ -55,24 +59,28 @@ The last `v*` tag plus the highest bump among the commits since then:
 | breaking change (`!` or `BREAKING CHANGE:`) | major, but minor while we are on 0.x |
 | `feat` | minor |
 | `fix`, `perf` | patch |
-| anything else, and everything with scope `site` | none: the workflow refuses to release |
+| anything else, and everything with scope `site` | none: Release PR fails |
 
 The `bump` input overrides this, for example `-f bump=patch` for a release with only dependency
-updates, or `-f bump=major` for 1.0.0. To see the next version locally:
+updates. 1.0.0 only happens with `-f bump=major`. To see the next version locally:
 `git fetch --tags && node scripts/release.mjs next`.
 
-**The version in the repository is not kept up to date.** The workflow sets it in the build's own
-checkout (`node scripts/release.mjs version`), so releasing needs no version commit or PR. The
-files on `main` keep the version they last had, and so do local builds. The tags are what counts.
-The `.deb`'s AppStream version history is completed from the tags in the same step.
+The next version is counted from the last tag, not from the version in the files.
 
 ## If something fails
 
 Nothing is published unless all three builds succeed. Re-run the failed jobs, or fix the problem on
-`main` and start a new run: it works out the same version again and replaces a leftover draft.
+`main` and run **Release** by hand (`gh workflow run release.yml --ref main`): as long as the tag
+does not exist, it releases the current `main` with the version in `package.json`, and replaces a
+leftover draft. A published release is never touched.
+
+## Repository settings
+
+- Environment `release`: deployment branch `main` only, with the owner as required reviewer.
+- Actions → General → "Allow GitHub Actions to create and approve pull requests": on.
 
 ## Library format changes
 
 A release that bumps the Library format version is breaking for older apps (`feat(library)!`).
-Walk the version scenario matrix A–E in [`personas.md`](personas.md) before releasing, and keep
-the breaking change text readable: it becomes the first section of the release notes.
+Walk the version scenario matrix A–E in [`personas.md`](personas.md) before merging the release PR,
+and keep the breaking change text readable: it becomes the first section of the release notes.

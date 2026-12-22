@@ -1,6 +1,6 @@
 <?xml version="1.0" encoding="UTF-8"?>
 <!-- AppStream metadata: what Ubuntu's App Center and GNOME Software show for the .deb
-     (name, summary, icon, licence). `node scripts/release.mjs version` adds the release entry. -->
+     (name, summary, icon, licence). `node scripts/release.mjs prepare` adds the release entry. -->
 <component type="desktop-application">
   <id>de.andi1984.feedrico</id>
   <name>Feedrico</name>
