@@ -1,7 +1,7 @@
 name: CodeQL
 
 # Security analysis for JavaScript/TypeScript and Rust. Pull requests + manual dispatch
-# only — never a schedule and never a push to main: GitHub merges by rebase, so a push to
+# only — never a schedule and never a push to main: GitHub squash merges, so a push to
 # main is the PR that just passed, and re-running here would double the work (the same
 # rule that keeps ci.yml off main pushes). GitHub-hosted ubuntu-latest: CodeQL is free for
 # public repositories, so this must not add minutes to the billed Blacksmith runners.

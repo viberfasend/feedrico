@@ -5,7 +5,7 @@ name: Review
 #
 # GitHub-hosted ubuntu-latest only, like commits.yml: these jobs are cheap and must never
 # land on the billed Blacksmith runners that ci.yml/perf.yml/release.yml use. Pull requests
-# only (plus manual dispatch): GitHub merges by rebase, so a push to main is the PR that
+# only (plus manual dispatch): GitHub squash merges, so a push to main is the PR that
 # just passed — re-running here would double the work without new information.
 on:
   pull_request:

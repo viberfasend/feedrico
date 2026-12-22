@@ -115,32 +115,10 @@ describe('release.mjs prepare', () => {
 });
 
 describe('release.mjs requested', () => {
-  const head = () => git('rev-parse', 'HEAD').trim();
-  const requested = (...args) => run('requested', '0.2.0', ...args).stdout.trim();
-
-  it('finds the release commit under an extra changelog commit', () => {
-    const before = head();
-    commit('chore(release): 0.2.0');
-    commit('docs: reword the changelog');
-    expect(requested(before, head())).toBe('true');
-  });
-
-  it('ignores pushes without the commit for exactly that version', () => {
-    commit('chore(release): 0.2.0');
-    const before = head();
-    commit('chore(release): 0.2.01');
-    commit('docs: chore(release): 0.2.0');
-    expect(requested(before, head())).toBe('false');
-  });
-
-  it.each([
-    ['all zeros', '0'.repeat(40)],
-    ['unreachable', 'f'.repeat(40)],
-    ['missing', ''],
-  ])('looks at the head commit only when `before` is %s', (_, before) => {
-    commit('chore(release): 0.2.0');
-    expect(requested(before, head())).toBe('true');
+  it('looks at the head commit', () => {
+    commit('chore(release): 0.2.0 (#12)', 'The pull request description.');
+    expect(run('requested', '0.2.0').stdout).toBe('true\n');
     commit('docs: later');
-    expect(requested(before, head())).toBe('false');
+    expect(run('requested', '0.2.0').stdout).toBe('false\n');
   });
 });

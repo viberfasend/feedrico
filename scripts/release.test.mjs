@@ -5,6 +5,7 @@ import {
   addChangelogSection,
   changelogSection,
   checkTag,
+  isReleaseCommit,
   parseCommit,
   releaseNotes,
   renderChanges,
@@ -150,7 +151,22 @@ describe('checking a release tag', () => {
   });
 });
 
+describe('the release commit', () => {
+  it('is the release subject, with or without the pull request number', () => {
+    expect(isReleaseCommit('chore(release): 0.2.0', '0.2.0')).toBe(true);
+    expect(isReleaseCommit('chore(release): 0.2.0 (#165)', '0.2.0')).toBe(true);
+    for (const subject of ['chore(release): 0.2.01', 'chore(release): 0.2.0 again', 'docs: chore(release): 0.2.0']) {
+      expect(isReleaseCommit(subject, '0.2.0')).toBe(false);
+    }
+  });
+});
+
 describe('release notes', () => {
+  it('reads the footer of a pull request description with CRLF line ends', () => {
+    const body = '## What\r\n\r\nText.\r\n\r\nBREAKING CHANGE: older apps\r\ncan\'t open it\r\n\r\nMore.';
+    expect(parseCommit({ subject: 'feat(library)!: x (#1)', body }).breaking).toBe("Older apps can't open it");
+  });
+
   it('parses Conventional Commit subjects and breaking changes', () => {
     expect(parseCommit({ subject: 'feat(ui): add the Settings dialog', body: '' })).toEqual({
       type: 'feat', scope: 'ui', breaking: null, text: 'Add the Settings dialog',
