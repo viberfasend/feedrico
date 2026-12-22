@@ -1,26 +1,34 @@
 // Release helpers (see docs/releasing.md).
 //
-//   node scripts/release.mjs next [bump]     print the next version, from the commits since the last tag
-//   node scripts/release.mjs notes 0.2.0     print release notes for the commits since the last tag
-//   node scripts/release.mjs version 0.2.0   set the version in every file that carries it
-//   node scripts/release.mjs check v0.2.0    fail unless every file matches the tag
+//   node scripts/release.mjs next [bump]      print the next version, from the commits since the last tag
+//   node scripts/release.mjs prepare [bump]   set that version and add it to CHANGELOG.md; prints it
+//   node scripts/release.mjs notes 0.2.0      print release notes from that version's CHANGELOG.md section
+//   node scripts/release.mjs version 0.2.0    set the version in every file that carries it
+//   node scripts/release.mjs check v0.2.0     fail unless every file matches the tag
 //
-// `bump` is auto (default), patch, minor or major. The release workflow runs all four; the version
-// files are set in the build only and never committed, so the tags are what counts.
+// `bump` is auto (default), patch, minor or major. The Release PR workflow runs `prepare`, the
+// Release workflow `notes` and `check`. The next version comes from the tags, not from the files.
 
 import { execFileSync } from 'node:child_process';
-import { readFileSync, writeFileSync } from 'node:fs';
+import { existsSync, readFileSync, writeFileSync } from 'node:fs';
 import { fileURLToPath } from 'node:url';
 
 const VERSION = /^\d+\.\d+\.\d+$/;
 const root = fileURLToPath(new URL('..', import.meta.url));
+
+const CHANGELOG = 'CHANGELOG.md';
+const CHANGELOG_HEADER = `# Changelog
+
+All notable changes to Feedrico are listed here. The format follows
+[Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
+`;
 
 /** The app version lives in all of these; the release workflow checks they agree. */
 const JSON_FILES = ['package.json', 'package-lock.json', 'src-tauri/tauri.conf.json'];
 const CARGO_FILES = ['src-tauri/Cargo.toml', 'crates/feedrico-core/Cargo.toml'];
 /** AppStream metadata for the .deb; its newest `<release>` is the app version too. */
 const METAINFO = 'src-tauri/linux/de.andi1984.feedrico.metainfo.xml';
-const OWN_CRATES =['feedrico', 'feedrico-core'];
+const OWN_CRATES = ['feedrico', 'feedrico-core'];
 
 function assertVersion(version) {
   if (!VERSION.test(version)) throw new Error(`${version} is not x.y.z`);
@@ -95,9 +103,9 @@ export function parseCommit({ subject, body }) {
 }
 
 const SECTIONS = [
-  ['New', 'feat'],
+  ['Added', 'feat'],
   ['Fixed', 'fix'],
-  ['Faster', 'perf'],
+  ['Changed', 'perf'],
 ];
 
 /** Commits that ship with the app; the website (scope `site`) is deployed separately. */
@@ -134,8 +142,8 @@ export function nextVersion(previous, commits, bump = 'auto') {
   }
 }
 
-/** Release notes from the commits since the last tag, filled into `template`. */
-export function releaseNotes(commits, version, template) {
+/** The CHANGELOG.md text for these commits: user-facing changes only, breaking changes first. */
+export function renderChanges(commits) {
   const parsed = appCommits(commits);
   const blocks = [];
   const breaking = parsed.filter((c) => c.breaking).map((c) => c.breaking);
@@ -144,15 +152,41 @@ export function releaseNotes(commits, version, template) {
     const items = parsed.filter((c) => c.type === type).map((c) => c.text);
     if (items.length) blocks.push(section(title, items));
   }
-  const changes = blocks.length ? blocks.join('\n\n') : 'No user-facing changes.';
-  return template
-    .replace(/^<!--[\s\S]*?-->\s*/, '')
-    .replaceAll('{{version}}', version)
-    .replaceAll('{{changes}}', changes);
+  return blocks.length ? blocks.join('\n\n') : 'No user-facing changes.';
 }
 
 function section(title, items) {
   return `### ${title}\n\n${items.map((item) => `- ${item}`).join('\n')}`;
+}
+
+const HEADING = /^## \[(\d+\.\d+\.\d+)\].*$/gm;
+
+/** The text under `version`'s heading in a changelog, `undefined` when it has none. */
+export function changelogSection(text, version) {
+  const headings = [...text.matchAll(HEADING)];
+  const at = headings.findIndex((heading) => heading[1] === version);
+  if (at < 0) return undefined;
+  const start = headings[at].index + headings[at][0].length;
+  return text.slice(start, headings[at + 1]?.index).trim();
+}
+
+const isOlder = (a, b) => a.localeCompare(b, 'en', { numeric: true }) < 0;
+
+/** Adds the section of `version` above all older ones. */
+export function addChangelogSection(text, version, date, changes) {
+  assertVersion(version);
+  const entry = `## [${version}] - ${date}\n\n${changes}\n`;
+  const older = [...text.matchAll(HEADING)].find((heading) => isOlder(heading[1], version));
+  if (!older) return `${text.trimEnd()}\n\n${entry}`;
+  return `${text.slice(0, older.index)}${entry}\n${text.slice(older.index)}`;
+}
+
+/** The GitHub Release text: a version's changelog section, filled into `template`. */
+export function releaseNotes(changes, version, template) {
+  return template
+    .replace(/^<!--[\s\S]*?-->\s*/, '')
+    .replaceAll('{{version}}', version)
+    .replaceAll('{{changes}}', () => changes);
 }
 
 // --- command line -------------------------------------------------------------------------
@@ -195,8 +229,8 @@ function lastVersion() {
   return last.version;
 }
 
-function commitsSince(version) {
-  const range = `v${version}..HEAD`;
+/** The commits in a git revision range, newest first. */
+function commitsIn(range) {
   return git('log', '--format=%s%x1f%b%x1e', range)
     .split('\x1e')
     .map((entry) => entry.trim())
@@ -207,28 +241,61 @@ function commitsSince(version) {
     });
 }
 
+const today = () => new Date().toISOString().slice(0, 10);
+
+function writeVersion(version) {
+  for (const file of JSON_FILES) write(file, setJsonVersion(read(file), version));
+  for (const file of CARGO_FILES) write(file, setCargoPackageVersion(read(file), version));
+  write('Cargo.lock', setCargoLockVersion(read('Cargo.lock'), OWN_CRATES, version));
+  const listed = addMissingReleases(read(METAINFO), taggedReleases());
+  write(METAINFO, setMetainfoRelease(listed, version, today()));
+}
+
+/** Adds `version`, and every tagged release the changelog lacks, from the commits. */
+function writeChangelog(version) {
+  let text = existsSync(new URL(CHANGELOG, `file://${root}`)) ? read(CHANGELOG) : CHANGELOG_HEADER;
+  const releases = taggedReleases();
+  releases.forEach((release, i) => {
+    if (changelogSection(text, release.version) !== undefined) return;
+    const range = i ? `v${releases[i - 1].version}..v${release.version}` : `v${release.version}`;
+    text = addChangelogSection(text, release.version, release.date, renderChanges(commitsIn(range)));
+  });
+  const changes = renderChanges(commitsIn(`v${releases.at(-1).version}..HEAD`));
+  write(CHANGELOG, addChangelogSection(text, version, today(), changes));
+}
+
+function versionFromCommits(bump) {
+  const previous = lastVersion();
+  return nextVersion(previous, commitsIn(`v${previous}..HEAD`), bump || 'auto');
+}
+
+function assertFilesMatch(tag) {
+  const errors = checkTag(tag, currentVersions());
+  for (const error of errors) console.error(error);
+  if (errors.length) process.exit(1);
+}
+
 function main([command, arg]) {
   if (command === 'next') {
-    const previous = lastVersion();
-    console.log(nextVersion(previous, commitsSince(previous), arg));
+    console.log(versionFromCommits(arg));
+  } else if (command === 'prepare') {
+    const version = versionFromCommits(arg);
+    writeVersion(version);
+    writeChangelog(version);
+    assertFilesMatch(`v${version}`);
+    console.log(version);
   } else if (command === 'version' && arg) {
-    for (const file of JSON_FILES) write(file, setJsonVersion(read(file), arg));
-    for (const file of CARGO_FILES) write(file, setCargoPackageVersion(read(file), arg));
-    write('Cargo.lock', setCargoLockVersion(read('Cargo.lock'), OWN_CRATES, arg));
-    const today = new Date().toISOString().slice(0, 10);
-    const listed = addMissingReleases(read(METAINFO), taggedReleases());
-    write(METAINFO, setMetainfoRelease(listed, arg, today));
+    writeVersion(arg);
     console.log(`Version set to ${arg}.`);
   } else if (command === 'check' && arg) {
-    const errors = checkTag(arg, currentVersions());
-    for (const error of errors) console.error(error);
-    if (errors.length) process.exit(1);
+    assertFilesMatch(arg);
     console.log(`All files carry ${arg}.`);
   } else if (command === 'notes' && arg) {
-    const template = read('.github/release-notes.md');
-    process.stdout.write(releaseNotes(commitsSince(lastVersion()), arg, template));
+    const changes = changelogSection(read(CHANGELOG), arg);
+    if (!changes) throw new Error(`${CHANGELOG} has no section for ${arg}.`);
+    process.stdout.write(releaseNotes(changes, arg, read('.github/release-notes.md')));
   } else {
-    console.error('usage: node scripts/release.mjs next [bump] | notes <x.y.z> | version <x.y.z> | check <vX.Y.Z>');
+    console.error('usage: node scripts/release.mjs next [bump] | prepare [bump] | notes <x.y.z> | version <x.y.z> | check <vX.Y.Z>');
     process.exit(2);
   }
 }

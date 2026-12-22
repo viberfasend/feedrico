@@ -2,14 +2,15 @@ name: CI
 
 # Pull requests only: GitHub merges by rebase, so a push to main is the PR that just passed.
 # Re-running it there doubled the billed Blacksmith minutes. Run by hand on main if needed.
+#
+# `CI passed` is the only required status check, so it must report on every pull request: no
+# `paths` filter here. The `changes` job skips the billed jobs for a docs-only diff instead.
 on:
   pull_request:
-    # Only activities that change a PR's code: paths-ignore matches the PR's whole
-    # changed-file list, so labels, description edits or review requests would
-    # otherwise rerun the billed jobs and cancel-in-progress would kill in-flight
-    # runs for a diff that never changed.
+    # Only activities that change a PR's code: labels, description edits or review requests would
+    # otherwise rerun the billed jobs and cancel-in-progress would kill in-flight runs for a diff
+    # that never changed.
     types: [opened, synchronize, reopened]
-    paths-ignore: ['**/*.md', 'docs/**', 'brand/**', 'LICENSE']
   workflow_dispatch:
 
 concurrency:
@@ -20,8 +21,32 @@ env:
   CARGO_TERM_COLOR: always
 
 jobs:
+  changes:
+    name: Detect changes
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    outputs:
+      code: ${{ steps.diff.outputs.code }}
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          # The pull request's merge commit and its parents.
+          fetch-depth: 2
+      - name: Does anything but docs change?
+        id: diff
+        run: |
+          code=true
+          if [ "$GITHUB_EVENT_NAME" = pull_request ]; then
+            # HEAD is the merge commit, its first parent the base branch.
+            files="$(git diff --name-only --no-renames HEAD^1 HEAD)"
+            grep -qvE '\.md$|^docs/|^brand/|^LICENSE$' <<< "$files" || code=false
+          fi
+          echo "code=$code" | tee -a "$GITHUB_OUTPUT"
+
   frontend:
     name: UI, tokens and contrast
+    needs: changes
+    if: needs.changes.outputs.code == 'true'
     runs-on: blacksmith-4vcpu-ubuntu-2404
     steps:
       - uses: actions/checkout@v7
@@ -36,6 +61,8 @@ jobs:
 
   rust:
     name: Rust on ${{ matrix.os }}
+    needs: changes
+    if: needs.changes.outputs.code == 'true'
     strategy:
       fail-fast: false
       matrix:
@@ -66,6 +93,8 @@ jobs:
 
   build:
     name: Tauri build on ${{ matrix.os }}
+    needs: changes
+    if: needs.changes.outputs.code == 'true'
     strategy:
       fail-fast: false
       matrix:
@@ -89,3 +118,14 @@ jobs:
       # path (including beforeBuildCommand) without the cost of LTO or installers.
       # Installers belong to the release workflow.
       - run: npx tauri build --debug --no-bundle
+
+  gate:
+    name: CI passed
+    if: ${{ always() }}
+    needs: [changes, frontend, rust, build]
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - name: No job failed or was cancelled
+        if: ${{ contains(needs.*.result, 'failure') || contains(needs.*.result, 'cancelled') }}
+        run: exit 1

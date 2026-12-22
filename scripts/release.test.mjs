@@ -2,9 +2,12 @@ import { describe, expect, it } from 'vitest';
 import {
   addMissingReleases,
   bumpFor,
+  addChangelogSection,
+  changelogSection,
   checkTag,
   parseCommit,
   releaseNotes,
+  renderChanges,
   setCargoLockVersion,
   setCargoPackageVersion,
   setJsonVersion,
@@ -166,12 +169,12 @@ describe('release notes', () => {
   });
 
   it('leaves out changes to the website', () => {
-    const notes = releaseNotes([{ subject: 'feat(site): add the Feedrico website', body: '' }], '0.2.0', '{{changes}}');
+    const notes = renderChanges([{ subject: 'feat(site): add the Feedrico website', body: '' }]);
     expect(notes).toBe('No user-facing changes.');
   });
 
   it('groups user-facing changes and leaves out the rest', () => {
-    const notes = releaseNotes(
+    const notes = renderChanges(
       [
         { subject: 'feat(ui): add the Settings dialog', body: '' },
         { subject: 'fix(ui): link to the original when an image isn\'t cached', body: 'Closes #18' },
@@ -181,16 +184,12 @@ describe('release notes', () => {
         { subject: 'chore(release): 0.2.0', body: '' },
         { subject: 'test(ui): run axe', body: '' },
       ],
-      '0.2.0',
-      '# Feedrico {{version}}\n\n{{changes}}\n',
     );
-    expect(notes).toBe(`# Feedrico 0.2.0
-
-### Breaking changes
+    expect(notes).toBe(`### Breaking changes
 
 - Older apps can't open upgraded Libraries
 
-### New
+### Added
 
 - Add the Settings dialog
 - Add an unread index
@@ -199,17 +198,34 @@ describe('release notes', () => {
 
 - Link to the original when an image isn't cached
 
-### Faster
+### Changed
 
-- Count unread in 1 ms
-`);
+- Count unread in 1 ms`);
   });
 
-  it('drops the leading comment of the template', () => {
-    expect(releaseNotes([], '0.2.0', '<!-- about {{version}} -->\n\n# {{version}}')).toBe('# 0.2.0');
+  it('fills the template and drops its leading comment', () => {
+    expect(releaseNotes("- Keep $& as typed", '0.2.0', '<!-- about {{version}} -->\n\n# {{version}}\n{{changes}}'))
+      .toBe('# 0.2.0\n- Keep $& as typed');
   });
 
   it('says so when nothing user-facing changed', () => {
-    expect(releaseNotes([{ subject: 'ci: cache npm', body: '' }], '0.2.1', '{{changes}}')).toBe('No user-facing changes.');
+    expect(renderChanges([{ subject: 'ci: cache npm', body: '' }])).toBe('No user-facing changes.');
+  });
+});
+
+describe('CHANGELOG.md', () => {
+  const log = '# Changelog\n\n## [0.10.0] - 2026-12-01\n\n- ten\n\n## [0.2.0] - 2026-11-01\n\n- two\n';
+
+  it('reads one section', () => {
+    expect(changelogSection(log, '0.10.0')).toBe('- ten');
+    expect(changelogSection(log, '0.2.0')).toBe('- two');
+    expect(changelogSection(log, '0.3.0')).toBeUndefined();
+  });
+
+  it('keeps the newest version first, comparing numbers', () => {
+    const versions = (text) => [...text.matchAll(/^## \[([^\]]+)\]/gm)].map((m) => m[1]);
+    expect(versions(addChangelogSection(log, '0.11.0', '2026-12-02', '- x'))).toEqual(['0.11.0', '0.10.0', '0.2.0']);
+    expect(versions(addChangelogSection(log, '0.3.0', '2026-12-02', '- x'))).toEqual(['0.10.0', '0.3.0', '0.2.0']);
+    expect(versions(addChangelogSection('# Changelog\n', '0.1.0', '2026-12-02', '- x'))).toEqual(['0.1.0']);
   });
 });
