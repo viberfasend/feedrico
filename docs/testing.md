@@ -37,7 +37,7 @@ webview libraries, unlike the Tauri shell. That also keeps the PR job on cheap r
 
 | Workflow | Trigger | Runners | What it does |
 |---|---|---|---|
-| `ci.yml` | `pull_request`, `workflow_dispatch` | Blacksmith (billed) for Linux and macOS; GitHub-hosted for the rest | `npm run check`, `npm test`, `npm run build`; `cargo fmt/clippy/test`; Tauri build on 3 OSes; gate `CI passed` |
+| `ci.yml` | `pull_request`, `workflow_dispatch` | GitHub-hosted | `npm run check`, `npm test`, `npm run build`; `cargo fmt/clippy/test`; Tauri build on 3 OSes; gate `CI passed` |
 | `commits.yml` | `pull_request` + `push` to main | GitHub-hosted | commitlint on the PR's commits and its title (the commit a squash merge puts on main) |
 | `review.yml` | `pull_request`, `workflow_dispatch` | GitHub-hosted | see below |
 | `codeql.yml` | `pull_request`, `workflow_dispatch` | GitHub-hosted | CodeQL for JavaScript/TypeScript and Rust, uploads to code scanning |
@@ -72,9 +72,10 @@ when the diff only touches `*.md`, `docs/`, `brand/` or `LICENSE`. A manual run 
 
 ## Why everything new is GitHub-hosted and PR-only
 
-Linux and macOS CI run on billed Blacksmith runners, so the rule is: **CI runs on pull requests
+Pull requests run on free GitHub-hosted runners; billed Blacksmith runners are only for releases and
+the weekly performance run. The rule stays: **CI runs on pull requests
 only, never again on `main` pushes** (GitHub squash merges, so a push to main is the PR
-that just passed — re-running would double the billed minutes). `review.yml` and
+that just passed — re-running would test the same code twice). `review.yml` and
 `codeql.yml` therefore have no `push` trigger at all, and every job in them runs on
 GitHub-hosted `ubuntu-latest`, which is free for a public repository — the same precedent
 as `commits.yml`.

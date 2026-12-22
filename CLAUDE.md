@@ -19,10 +19,10 @@ shell (`src-tauri`) and a Svelte 5 UI (`src`). All user state lives in one porta
   `debugging-feedrico` skill (`.claude/skills/debugging-feedrico/`).
 - Fix bugs test-first: a failing test that reproduces the bug, proven red against the old code.
 - Prefer the simple, predictable rule over clever automation.
-- Batch work on one branch; commit locally and push once per batch. Linux CI runs on billed
-  Blacksmith runners: CI runs on pull requests only (not again on `main`), performance weekly,
-  releases only when a release pull request is merged (`docs/releasing.md`). Don't add triggers
-  that rerun billed jobs. The only required check is `CI passed`; keep every `ci.yml` job in its
+- Batch work on one branch; commit locally and push once per batch. CI runs on pull requests only
+  (not again on `main`) and on free GitHub-hosted runners. Billed Blacksmith runners are only for
+  releases (when a release pull request is merged, `docs/releasing.md`) and the weekly performance
+  run: never use them for pull requests, and don't add triggers that rerun billed jobs. The only required check is `CI passed`; keep every `ci.yml` job in its
   `needs`.
 - Rust needs `PATH=/snap/bin:$PATH` on this machine.
 
