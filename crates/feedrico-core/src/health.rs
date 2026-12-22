@@ -45,6 +45,19 @@ pub struct EmptyFolder {
     pub position: i64,
 }
 
+/// A group of Feeds that look like duplicates: same title (case-insensitive) or same site_url.
+/// The UI shows them so the user can unsubscribe from the redundant ones.
+#[derive(Debug, Clone, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct DuplicateGroup {
+    /// Why these Feeds are grouped: "title" or "site_url".
+    pub reason: String,
+    /// The shared title or site_url that caused the grouping.
+    pub key: String,
+    /// The Feeds in this group, with their health info.
+    pub feeds: Vec<FeedHealth>,
+}
+
 /// Staleness check result for a Feed.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum Staleness {
@@ -254,6 +267,61 @@ impl Library {
         let zero_count = zero_article.len();
         let empty_count = empty.len();
         Ok((stale_only + zero_count, zero_count, empty_count))
+    }
+
+    /// Find groups of Feeds that look like duplicates: same title (case-insensitive) or same
+    /// site_url. Returns groups with at least 2 Feeds each, ordered by group size descending.
+    pub fn duplicate_feeds(&self) -> Result<Vec<DuplicateGroup>> {
+        let all = self.feed_health()?;
+        let mut groups: Vec<DuplicateGroup> = Vec::new();
+
+        // Group by title (case-insensitive)
+        let mut by_title: std::collections::HashMap<String, Vec<FeedHealth>> =
+            std::collections::HashMap::new();
+        for feed in &all {
+            let key = feed.title.to_lowercase();
+            by_title.entry(key).or_default().push(feed.clone());
+        }
+        for (_title_lower, feeds) in by_title {
+            if feeds.len() >= 2 {
+                let key = feeds[0].title.clone();
+                groups.push(DuplicateGroup {
+                    reason: "title".into(),
+                    key,
+                    feeds,
+                });
+            }
+        }
+
+        // Group by site_url (only feeds that have one)
+        let mut by_site: std::collections::HashMap<String, Vec<FeedHealth>> =
+            std::collections::HashMap::new();
+        for feed in &all {
+            if let Some(site_url) = &feed.site_url {
+                by_site
+                    .entry(site_url.clone())
+                    .or_default()
+                    .push(feed.clone());
+            }
+        }
+        for (site_url, feeds) in by_site {
+            if feeds.len() >= 2 {
+                groups.push(DuplicateGroup {
+                    reason: "site_url".into(),
+                    key: site_url,
+                    feeds,
+                });
+            }
+        }
+
+        // Sort by group size descending, then by reason
+        groups.sort_by(|a, b| {
+            b.feeds
+                .len()
+                .cmp(&a.feeds.len())
+                .then(a.reason.cmp(&b.reason))
+        });
+        Ok(groups)
     }
 }
 
@@ -610,5 +678,101 @@ mod tests {
             zero.staleness(6 * 30 * 24 * 60 * 60),
             Staleness::ZeroArticles
         );
+    }
+
+    #[test]
+    fn duplicate_feeds_finds_same_title_groups() {
+        let root = tempfile::tempdir().unwrap();
+        let library = Library::create(&root.path().join(DIR_NAME)).unwrap();
+        library
+            .import_opml(&[
+                opml_feed("https://a.example/feed.xml", None),
+                opml_feed("https://a.example/feed.json", None),
+                opml_feed("https://b.example/feed", None),
+            ])
+            .unwrap();
+        // Rename two feeds to have the same title
+        let conn = library.conn();
+        conn.execute(
+            "UPDATE feed SET title = 'Obsidian Blog' WHERE id IN (1, 2)",
+            [],
+        )
+        .unwrap();
+
+        let groups = library.duplicate_feeds().unwrap();
+        assert_eq!(groups.len(), 1);
+        assert_eq!(groups[0].reason, "title");
+        assert_eq!(groups[0].key, "Obsidian Blog");
+        assert_eq!(groups[0].feeds.len(), 2);
+    }
+
+    #[test]
+    fn duplicate_feeds_finds_same_site_url_groups() {
+        let root = tempfile::tempdir().unwrap();
+        let library = Library::create(&root.path().join(DIR_NAME)).unwrap();
+        library
+            .import_opml(&[
+                opml_feed("https://obsidian.md/feed.xml", None),
+                opml_feed("https://obsidian.md/changelog.xml", None),
+                opml_feed("https://other.example/feed", None),
+            ])
+            .unwrap();
+        // Set the same site_url on two feeds
+        let conn = library.conn();
+        conn.execute(
+            "UPDATE feed SET site_url = 'https://obsidian.md/' WHERE id IN (1, 2)",
+            [],
+        )
+        .unwrap();
+
+        let groups = library.duplicate_feeds().unwrap();
+        assert_eq!(groups.len(), 1);
+        assert_eq!(groups[0].reason, "site_url");
+        assert_eq!(groups[0].key, "https://obsidian.md/");
+        assert_eq!(groups[0].feeds.len(), 2);
+    }
+
+    #[test]
+    fn duplicate_feeds_returns_empty_when_no_duplicates() {
+        let root = tempfile::tempdir().unwrap();
+        let library = Library::create(&root.path().join(DIR_NAME)).unwrap();
+        library
+            .import_opml(&[
+                opml_feed("https://a.example/feed", None),
+                opml_feed("https://b.example/feed", None),
+                opml_feed("https://c.example/feed", None),
+            ])
+            .unwrap();
+
+        let groups = library.duplicate_feeds().unwrap();
+        assert!(groups.is_empty());
+    }
+
+    #[test]
+    fn duplicate_feeds_groups_sorted_by_size_descending() {
+        let root = tempfile::tempdir().unwrap();
+        let library = Library::create(&root.path().join(DIR_NAME)).unwrap();
+        library
+            .import_opml(&[
+                opml_feed("https://a1.example", None),
+                opml_feed("https://a2.example", None),
+                opml_feed("https://a3.example", None),
+                opml_feed("https://b1.example", None),
+                opml_feed("https://b2.example", None),
+            ])
+            .unwrap();
+        let conn = library.conn();
+        conn.execute(
+            "UPDATE feed SET title = 'Group A' WHERE id IN (1, 2, 3)",
+            [],
+        )
+        .unwrap();
+        conn.execute("UPDATE feed SET title = 'Group B' WHERE id IN (4, 5)", [])
+            .unwrap();
+
+        let groups = library.duplicate_feeds().unwrap();
+        assert_eq!(groups.len(), 2);
+        assert_eq!(groups[0].feeds.len(), 3, "larger group first");
+        assert_eq!(groups[1].feeds.len(), 2);
     }
 }

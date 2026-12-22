@@ -349,6 +349,16 @@ export interface EmptyFolder {
   position: number;
 }
 
+/** A group of Feeds that look like duplicates: same title or same site_url. */
+export interface DuplicateGroup {
+  /** Why these Feeds are grouped: "title" or "site_url". */
+  reason: string;
+  /** The shared title or site_url that caused the grouping. */
+  key: string;
+  /** The Feeds in this group, with their health info. */
+  feeds: FeedHealth[];
+}
+
 /** Staleness check result for a Feed. */
 export type Staleness = 'zeroArticles' | 'stale' | 'fresh';
 
@@ -407,6 +417,8 @@ export const api = {
   retryFeed: (id: number) => invoke<RetryOutcome>('retry_feed', { id }),
   /** Get health information for all Feeds. */
   feedHealth: () => invoke<FeedHealth[]>('feed_health'),
+  /** Find groups of Feeds that look like duplicates (same title or site_url). */
+  duplicateFeeds: () => invoke<DuplicateGroup[]>('duplicate_feeds'),
   /** Get all empty Folders. */
   emptyFolders: () => invoke<EmptyFolder[]>('empty_folders'),
   /** Removes every empty Folder in one step; returns them for `restoreFolders` (undo). */

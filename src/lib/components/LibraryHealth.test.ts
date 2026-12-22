@@ -52,6 +52,7 @@ const mockApi = {
   sidebar: vi.fn(async (): Promise<Sidebar> => emptySidebar()),
   info: vi.fn(async () => ({ path: '/lib', name: 'Lib', formatVersion: 3, feedCount: 3, portable: false })),
   feedHealth: vi.fn(async () => feeds()),
+  duplicateFeeds: vi.fn(async () => []),
   emptyFolders: vi.fn(async () => folders()),
   removeEmptyFolders: vi.fn(async () => folders()),
   restoreFolders: vi.fn(async (_f: EmptyFolder[]) => {}),
