@@ -477,6 +477,10 @@
     line-clamp: 2;
     overflow: hidden;
     overflow-wrap: break-word;
+    /* Literata's descenders reach below a 1.2 line box: room for them inside the clip, and none
+       of it in the layout. */
+    padding-block-end: 0.15em;
+    margin-block-end: -0.15em;
   }
   .caption {
     display: flex;
