@@ -4,6 +4,7 @@
 // offered only while there are broken Feeds, and stays light with hundreds of them.
 import { flushSync, mount, unmount } from 'svelte';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import source from './BrokenFeeds.svelte?raw';
 import type { FeedNode, ListQuery, Sidebar } from '../api';
 
 const feed = (id: number, title: string, lastError: string | null, extra: Partial<FeedNode> = {}): FeedNode => ({
@@ -173,6 +174,10 @@ describe('Broken Feeds dialog', () => {
     expect(mockApi.unsubscribeFeeds).not.toHaveBeenCalled();
     const actions = [...dialog()!.querySelectorAll('.confirm button')].map((b) => b.textContent?.trim());
     expect(actions).toEqual(['Cancel', 'Unsubscribe from 2 Feeds']);
+    // Destructive buttons use the danger colour, never the accent of a recommended action.
+    const styles = [...dialog()!.querySelectorAll('.confirm button')].map((b) => b.className);
+    expect(styles[1]).toContain('variant-danger');
+    expect(styles.join(' ')).not.toContain('variant-primary');
     expect(document.activeElement?.textContent?.trim(), 'Cancel takes focus').toBe('Cancel');
 
     button('Unsubscribe from 2 Feeds')!.click();
@@ -190,6 +195,45 @@ describe('Broken Feeds dialog', () => {
     flushSync();
     expect(mockApi.unsubscribeFeeds).not.toHaveBeenCalled();
     expect(dialog()!.textContent).not.toContain('Unsubscribe from Rust Blog?');
+  });
+
+  // Bug (0.7.0): Cancel removed the focused button, so a keyboard user started over at the top.
+  it('returns the focus to where the question came from', async () => {
+    await mountApp();
+    await openDialog();
+    button('Unsubscribe from Old News')!.click();
+    flushSync();
+    button('Cancel')!.click();
+    await settle();
+    expect(document.activeElement).toBe(button('Unsubscribe from Old News'));
+
+    button('Unsubscribe from all 2 Feeds…')!.click();
+    flushSync();
+    button('Cancel')!.click();
+    await settle();
+    expect(document.activeElement).toBe(button('Unsubscribe from all 2 Feeds…'));
+  });
+
+  it('moves the focus to the next row after unsubscribing', async () => {
+    await mountApp();
+    await openDialog();
+    button('Unsubscribe from Rust Blog')!.click();
+    flushSync();
+    mockApi.sidebar.mockResolvedValueOnce({ ...brokenSidebar(), folders: [] });
+    [...dialog()!.querySelectorAll<HTMLButtonElement>('.confirm button')].at(-1)!.click();
+    await settle();
+    await settle();
+    flushSync();
+    await settle();
+    expect(mockApi.unsubscribeFeeds).toHaveBeenCalledWith([5]);
+    expect(document.activeElement).toBe(button('Unsubscribe from Old News'));
+  });
+
+  // Bug (0.7.0), only visible with a real layout, so the rules themselves are guarded: asking for
+  // a confirmation made the centred dialog jump, and in a low window the buttons scrolled away.
+  it('lets the list give way to the confirmation instead of growing', () => {
+    expect(source).toMatch(/\.stage \{\s*flex: 0 1 auto;\s*height: calc\(/);
+    expect(source).toMatch(/\.list \{[^}]*flex: 1;\s*min-height: 0;/);
   });
 
   it('renders only a window of rows when there are hundreds of broken Feeds', async () => {
