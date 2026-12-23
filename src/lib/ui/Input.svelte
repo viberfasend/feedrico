@@ -22,6 +22,8 @@
 
 <style>
   .input {
+    /* As wide as its place, like Select; a bare input is only about 20 characters wide. */
+    width: 100%;
     height: var(--input-height);
     padding-inline: var(--input-padding-inline);
     border: 1px solid var(--color-border-default);
