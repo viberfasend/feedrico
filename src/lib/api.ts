@@ -323,6 +323,8 @@ export const DEFAULT_STALE_SECONDS = 6 * 30 * 24 * 60 * 60;
 export interface FeedHealth {
   id: number;
   title: string;
+  /** The feed URL: what tells two Feeds of one website apart. */
+  url: string;
   /** The Folder this Feed is in, if any. */
   folderId: number | null;
   folderName: string | null;
@@ -332,6 +334,8 @@ export interface FeedHealth {
   newestArticleDate: number | null;
   /** Number of Articles in this Feed. */
   articleCount: number;
+  /** Number of Starred Articles in this Feed: unsubscribing removes them too. */
+  starredCount: number;
   /** Whether this Feed is currently broken (has a last_error). */
   isBroken: boolean;
   /** The Feed's last error message, if any. */
@@ -349,13 +353,17 @@ export interface EmptyFolder {
   position: number;
 }
 
-/** A group of Feeds that look like duplicates: same title or same site_url. */
+/**
+ * Feeds that look like one Feed followed several times. A Feed is in at most one group, and a
+ * group has at least two Feeds, so it is redundant by exactly `feeds.length - 1`.
+ */
 export interface DuplicateGroup {
-  /** Why these Feeds are grouped: "title" or "site_url". */
-  reason: string;
-  /** The shared title or site_url that caused the grouping. */
-  key: string;
-  /** The Feeds in this group, with their health info. */
+  /**
+   * 'sameUrl': the same feed URL apart from http or https, `www.` or a trailing slash.
+   * 'sameTitleAndSite': same title and website, different feed URLs: maybe two different Feeds.
+   */
+  reason: 'sameUrl' | 'sameTitleAndSite';
+  /** Best to keep first: works, then most Articles, then oldest subscription. */
   feeds: FeedHealth[];
 }
 
@@ -417,7 +425,7 @@ export const api = {
   retryFeed: (id: number) => invoke<RetryOutcome>('retry_feed', { id }),
   /** Get health information for all Feeds. */
   feedHealth: () => invoke<FeedHealth[]>('feed_health'),
-  /** Find groups of Feeds that look like duplicates (same title or site_url). */
+  /** Find groups of Feeds that look like one Feed followed several times. */
   duplicateFeeds: () => invoke<DuplicateGroup[]>('duplicate_feeds'),
   /** Get all empty Folders. */
   emptyFolders: () => invoke<EmptyFolder[]>('empty_folders'),

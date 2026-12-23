@@ -3,7 +3,8 @@
   // its own tab with only the actions that fit it:
   // - Stale Feeds: still followed, but nothing new for longer than the chosen threshold.
   // - No Articles: Feeds that never delivered an Article.
-  // - Duplicate Feeds: Feeds with the same title or site_url — likely subscribed twice.
+  // - Duplicate Feeds: groups that look like one Feed followed several times. Each group keeps
+  //   exactly one Feed, which the user can change, so the count is what would go, not what is listed.
   // - Empty Folders: Folders without Feeds. Removing them never touches a Feed and can be undone.
   // Feed actions (Open website, Retry, Unsubscribe) work on Feeds only. Listing makes no requests.
   // Feed rows are virtualized: an Archivist may have hundreds of stale Feeds.
@@ -39,7 +40,8 @@
   const thresholdLabel = $derived(thresholds.find((t) => Number(t.value) === threshold)?.label ?? '');
   const staleFeeds = $derived(feedHealth.filter((f) => classifyStaleness(f, threshold) === 'stale'));
   const zeroFeeds = $derived(feedHealth.filter((f) => classifyStaleness(f, threshold) === 'zeroArticles'));
-  const duplicateCount = $derived(duplicateGroups.reduce((sum, g) => sum + g.feeds.length, 0));
+  /** Feeds that would go if every group kept one. */
+  const duplicateCount = $derived(duplicateGroups.reduce((sum, g) => sum + g.feeds.length - 1, 0));
   const tidy = $derived(loaded && staleFeeds.length === 0 && zeroFeeds.length === 0 && duplicateGroups.length === 0 && emptyFolders.length === 0);
 
   async function load() {
@@ -71,15 +73,26 @@
   });
 
   const feedsLabel = (n: number) => (n === 1 ? '1 Feed' : `${n} Feeds`);
+  const articlesLabel = (n: number) => (n === 1 ? '1 Article' : `${n} Articles`);
+  const nameOf = (feeds: FeedHealth[]) => (feeds.length === 1 ? feeds[0]!.title : feedsLabel(feeds.length));
   const foldersLabel = (n: number) => (n === 1 ? '1 empty Folder' : `${n} empty Folders`);
   const lastArticle = (f: FeedHealth) => (f.newestArticleDate ? `last Article ${shortDate(f.newestArticleDate)}` : 'no Articles yet');
   const lastWorked = (at: number | null) => (at ? `fetched fine ${shortDate(at)}` : 'never fetched fine');
 
   // ---- Actions ----
   const retrying = new SvelteSet<number>();
-  /** Feeds to unsubscribe from, waiting for confirmation. */
-  let confirm = $state<{ ids: number[]; name: string } | null>(null);
+  /** Feeds to unsubscribe from, waiting for confirmation; `keep` is the duplicate that stays. */
+  let confirm = $state<{ feeds: FeedHealth[]; keep?: FeedHealth } | null>(null);
   let removing = $state(false);
+
+  // Which Feed of a duplicate group stays: the user's choice, else the first (the core sorts the
+  // best one to keep first). Kept by Feed id, so a choice survives a reload.
+  const chosen = new SvelteSet<number>();
+  const keptOf = (group: DuplicateGroup) => group.feeds.find((f) => chosen.has(f.id)) ?? group.feeds[0]!;
+  function keep(group: DuplicateGroup, feed: FeedHealth) {
+    for (const other of group.feeds) chosen.delete(other.id);
+    chosen.add(feed.id);
+  }
 
   async function retry(feed: FeedHealth) {
     retrying.add(feed.id);
@@ -93,8 +106,8 @@
     const target = confirm;
     confirm = null;
     if (!target) return;
-    if (await app.unsubscribeFeeds(target.ids)) {
-      app.notify(`Unsubscribed from ${target.name}`);
+    if (await app.unsubscribeFeeds(target.feeds.map((f) => f.id))) {
+      app.notify(`Unsubscribed from ${nameOf(target.feeds)}${target.keep ? `, kept ${target.keep.title}` : ''}`);
       await load();
     }
   }
@@ -170,7 +183,7 @@
               ariaLabel={`Unsubscribe from ${feed.title}`}
               labelMode="never"
               variant="danger"
-              onclick={() => (confirm = { ids: [feed.id], name: feed.title })}
+              onclick={() => (confirm = { feeds: [feed] })}
             />
           </div>
         </div>
@@ -179,12 +192,21 @@
   </div>
 {/snippet}
 
-{#snippet confirmUnsubscribe(target: { ids: number[]; name: string })}
-  {@const what = target.ids.length === 1 ? target.name : feedsLabel(target.ids.length)}
+{#snippet confirmUnsubscribe(target: { feeds: FeedHealth[]; keep?: FeedHealth })}
+  {@const starred = target.feeds.reduce((sum, f) => sum + f.starredCount, 0)}
   <div class="confirm" role="group" aria-label="Confirm unsubscribe" bind:this={confirmBox}>
+    {#if target.keep}
+      <p>
+        Unsubscribe from the other {target.feeds.length === 1 ? 'one' : feedsLabel(target.feeds.length)}? You
+        keep {target.keep.title} ({target.keep.url}).
+      </p>
+    {:else}
+      <p>Unsubscribe from {nameOf(target.feeds)}?</p>
+    {/if}
     <p>
-      Unsubscribe from {what}? Their Articles and cached images are removed from this Library. This
-      can't be undone. Folders stay as they are.
+      {target.feeds.length === 1 ? 'Its' : 'Their'} Articles and cached images are removed from this
+      Library{#if starred}, including <strong>{starred === 1 ? '1 Starred Article' : `${starred} Starred Articles`}</strong>{/if}.
+      This can't be undone. Folders stay as they are.
     </p>
     <div class="actions">
       <Button onclick={() => (confirm = null)}>Cancel</Button>
@@ -203,7 +225,7 @@
     </p>
   {:else}
     <div class="head">
-      <p class="intro">Feeds that went quiet and Folders with nothing in them. Nothing changes until you act.</p>
+      <p class="intro">Quiet, empty and duplicate Feeds, and Folders with nothing in them. Nothing changes until you act.</p>
       <label class="threshold">
         <span>Stale after</span>
         <Select
@@ -238,7 +260,7 @@
             <div class="actions">
               <Button
                 variant="danger"
-                onclick={() => (confirm = { ids: staleFeeds.map((f) => f.id), name: feedsLabel(staleFeeds.length) })}
+                onclick={() => (confirm = { feeds: staleFeeds })}
               >
                 Unsubscribe from all {staleFeeds.length === 1 ? '1 stale Feed' : `${staleFeeds.length} stale Feeds`}…
               </Button>
@@ -253,7 +275,7 @@
             <div class="actions">
               <Button
                 variant="danger"
-                onclick={() => (confirm = { ids: zeroFeeds.map((f) => f.id), name: feedsLabel(zeroFeeds.length) })}
+                onclick={() => (confirm = { feeds: zeroFeeds })}
               >
                 Unsubscribe from all {feedsLabel(zeroFeeds.length)} without Articles…
               </Button>
@@ -262,48 +284,68 @@
             <p class="none">Every Feed has Articles.</p>
           {/if}
         {:else if value === 'duplicates'}
-          <p class="hint">Feeds with the same title or site URL — likely subscribed twice. Unsubscribe from the redundant ones.</p>
+          <p class="hint">
+            Choose which Feed of each group to keep. Preselected: one that works, then the one with the
+            most Articles.
+          </p>
           {#if duplicateGroups.length}
             <div class="duplicate-groups">
-              {#each duplicateGroups as group (group.reason + group.key)}
-                <div class="duplicate-group">
+              {#each duplicateGroups as group (Math.min(...group.feeds.map((f) => f.id)))}
+                {@const kept = keptOf(group)}
+                {@const others = group.feeds.filter((f) => f.id !== kept.id)}
+                <fieldset class="duplicate-group">
+                  <legend class="sr-only">Feed to keep: {kept.title}</legend>
                   <div class="group-header">
-                    <strong>{group.key}</strong>
-                    <span class="group-reason">({group.reason === 'title' ? 'same title' : 'same site URL'})</span>
+                    <strong>{group.reason === 'sameUrl' ? 'Same address' : 'Possibly the same'}</strong>
+                    <span class="group-reason">
+                      {group.reason === 'sameUrl'
+                        ? 'apart from http, www or a final slash'
+                        : 'same title and website; compare the addresses'}
+                    </span>
                   </div>
-                  <ul class="duplicate-feeds" aria-label={`Duplicate Feeds: ${group.key}`}>
+                  <ul class="duplicate-feeds">
                     {#each group.feeds as feed (feed.id)}
                       <li class="duplicate-feed-row">
-                        <FeedIcon feedId={feed.id} title={feed.title} favicon={feed.favicon} />
-                        <div class="text">
-                          <div class="title" title={feed.title}>{feed.title}</div>
-                          <div class="meta" title={feed.siteUrl ?? ''}>
-                            {#if feed.folderName}<span>{feed.folderName}</span> ·{/if}
-                            <span>{feed.siteUrl ?? 'no site URL'}</span>
-                          </div>
-                        </div>
-                        <div class="row-actions">
+                        <label class="choice">
+                          <input
+                            type="radio"
+                            name="keep-{group.feeds[0]!.id}"
+                            checked={feed.id === kept.id}
+                            onchange={() => keep(group, feed)}
+                          />
+                          <span class="sr-only">Keep</span>
+                          <FeedIcon feedId={feed.id} title={feed.title} favicon={feed.favicon} />
+                          <span class="text">
+                            <span class="title" title={feed.title}>{feed.title}</span>
+                            <span class="meta" title={feed.url}>{feed.url}</span>
+                            <span class="meta" title={feed.lastError ?? ''}>
+                              {#if feed.folderName}{feed.folderName} ·{/if}
+                              {articlesLabel(feed.articleCount)}
+                              {#if feed.starredCount}· {feed.starredCount} Starred{/if}
+                              {#if feed.isBroken}· <span class="error">fails: {feed.lastError}</span>{/if}
+                            </span>
+                          </span>
+                        </label>
+                        <!-- In a group of two, the group's button says the same. -->
+                        {#if others.length > 1 && feed.id !== kept.id}
                           <ActionButton
                             icon="close"
                             label="Unsubscribe…"
                             ariaLabel={`Unsubscribe from ${feed.title}`}
                             labelMode="never"
                             variant="danger"
-                            onclick={() => (confirm = { ids: [feed.id], name: feed.title })}
+                            onclick={() => (confirm = { feeds: [feed] })}
                           />
-                        </div>
+                        {/if}
                       </li>
                     {/each}
                   </ul>
                   <div class="actions">
-                    <Button
-                      variant="danger"
-                      onclick={() => (confirm = { ids: group.feeds.map((f) => f.id), name: `all ${feedsLabel(group.feeds.length)} in “${group.key}”` })}
-                    >
-                      Unsubscribe from all {feedsLabel(group.feeds.length)} in this group…
+                    <Button variant="danger" onclick={() => (confirm = { feeds: others, keep: kept })}>
+                      Unsubscribe from the other {others.length === 1 ? 'one' : others.length}…
                     </Button>
                   </div>
-                </div>
+                </fieldset>
               {/each}
             </div>
           {:else}
@@ -420,6 +462,8 @@
     gap: var(--space-stack-md);
   }
   .duplicate-group {
+    min-inline-size: 0;
+    margin: 0;
     border: 1px solid var(--color-border-subtle);
     border-radius: var(--radius-control);
     padding: var(--space-inset-sm);
@@ -450,27 +494,22 @@
   .duplicate-feed-row:last-child {
     border-block-end: none;
   }
-  .duplicate-feed-row .text {
+  .choice {
     flex: 1;
     min-width: 0;
-  }
-  .duplicate-feed-row .title,
-  .duplicate-feed-row .meta {
-    overflow: hidden;
-    text-overflow: ellipsis;
-    white-space: nowrap;
-  }
-  .duplicate-feed-row .title {
-    font-weight: var(--font-weight-medium);
-  }
-  .duplicate-feed-row .meta {
-    color: var(--color-text-muted);
-    font-size: var(--font-size-caption);
-  }
-  .duplicate-feed-row .row-actions {
-    flex: none;
     display: flex;
-    gap: var(--space-inline-xs);
+    align-items: center;
+    gap: var(--space-inline-sm);
+    cursor: pointer;
+  }
+  .choice input {
+    flex: none;
+    margin: 0;
+    accent-color: var(--color-accent-default);
+  }
+  .choice .title,
+  .choice .meta {
+    display: block;
   }
   .folders {
     list-style: none;
