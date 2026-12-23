@@ -53,6 +53,8 @@
     padding: var(--article-list-row-padding-block) var(--article-list-row-padding-inline);
     display: grid;
     grid-template-rows: auto auto 1fr;
+    /* A one-line title stays right under its meta line; the spare height goes below it. */
+    align-content: start;
     gap: var(--space-stack-2xs);
     overflow: hidden;
     cursor: pointer;
@@ -73,10 +75,13 @@
     color: var(--color-text-muted);
     font-size: var(--font-size-caption);
   }
+  /* The dot hangs in the row's padding, so the Feed icon, title and excerpt share one left edge
+     whether the Article is Read or not. */
   .dot {
     flex: none;
     width: 6px;
     height: 6px;
+    margin-inline-start: calc(-6px - var(--space-inline-xs));
     border-radius: var(--radius-pill);
   }
   .unread .dot {
