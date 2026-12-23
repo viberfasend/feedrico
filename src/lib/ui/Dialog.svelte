@@ -31,7 +31,19 @@
     previousFocus?.focus({ preventScroll: true });
     previousFocus = null;
   }
+
+  // Keys pressed in a dialog are the dialog's. The shell listens on the window for reading
+  // shortcuts: Enter there kept buttons from being pressed, and `m` or `j` acted on the Article
+  // behind the dialog. Shortcuts with Ctrl or ⌘ are app-wide and still go through, and so does
+  // Escape: bits closes the dialog from a listener on the document as well.
+  let content = $state<HTMLDivElement>();
+  function keepKeys(event: KeyboardEvent) {
+    if (event.ctrlKey || event.metaKey || event.key === 'Escape') return;
+    if (event.target instanceof Node && content?.contains(event.target)) event.stopPropagation();
+  }
 </script>
+
+<svelte:document onkeydown={keepKeys} />
 
 <Dialog.Root bind:open>
   <Dialog.Portal>
@@ -42,7 +54,7 @@
     </Dialog.Overlay>
     <Dialog.Content {onCloseAutoFocus}>
       {#snippet child({ props })}
-        <div {...props} class="dialog {klass}">
+        <div {...props} class="dialog {klass}" bind:this={content}>
           <Dialog.Title>
             {#snippet child({ props: titleProps })}
               <h2 {...titleProps} class="dialog-title">{title}</h2>

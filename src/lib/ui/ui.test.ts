@@ -109,6 +109,36 @@ describe('Dialog', () => {
     expect(document.querySelector('[role="dialog"]'), 'Escape closes the dialog').toBeNull();
     expect(document.activeElement, 'focus returns to the trigger').toBe(trigger);
   });
+
+  // Bug (0.7.0): the shell's shortcuts on the window ran while a dialog was open. Enter was
+  // swallowed, so no button in a dialog could be pressed with it, and `m` marked the Article
+  // behind the dialog.
+  it('keeps its keys from the shell, except app-wide shortcuts', async () => {
+    const shell = vi.fn((event: KeyboardEvent) => event.key);
+    window.addEventListener('keydown', shell);
+    const press = (target: Element, key: string, init: KeyboardEventInit = {}) =>
+      target.dispatchEvent(new KeyboardEvent('keydown', { key, bubbles: true, cancelable: true, ...init }));
+    try {
+      mountToBody(DialogFixture, {});
+      const trigger = document.getElementById('open-dialog')!;
+      press(trigger, 'm');
+      expect(shell, 'outside a dialog the shell hears every key').toHaveBeenCalledTimes(1);
+      trigger.click();
+      flushSync();
+      await settle();
+      const dialog = document.querySelector('[role="dialog"]')!;
+      for (const key of ['Enter', 'm', 'j', 'ArrowDown']) press(dialog, key);
+      expect(shell).toHaveBeenCalledTimes(1);
+      press(dialog, 'k', { ctrlKey: true });
+      expect(shell, 'Ctrl+K still opens the palette').toHaveBeenCalledTimes(2);
+      press(dialog, 'Escape');
+      flushSync();
+      await settle();
+      expect(document.querySelector('[role="dialog"]'), 'Escape still closes the dialog').toBeNull();
+    } finally {
+      window.removeEventListener('keydown', shell);
+    }
+  });
 });
 
 describe('Menu', () => {
