@@ -59,7 +59,7 @@
         <ul>
           {#each app.recent as path (path)}
             <li>
-              <button class="link" title={path} disabled={busy} onclick={() => run(() => app.open(path))}>
+              <button class="link" disabled={busy} onclick={() => run(() => app.open(path))}>
                 {path}
               </button>
             </li>
@@ -73,8 +73,10 @@
 <style>
   .welcome {
     display: grid;
-    place-items: center;
+    justify-items: center;
     height: 100%;
+    /* Ten recent Libraries don't fit a low window: the screen scrolls. */
+    overflow-y: auto;
     padding: var(--space-inset-2xl);
     background:
       radial-gradient(
@@ -88,7 +90,11 @@
     display: grid;
     justify-items: center;
     gap: var(--space-stack-md);
-    max-width: 34rem;
+    /* minmax(0, …): a long path wraps instead of widening the card past the window. */
+    grid-template-columns: minmax(0, 1fr);
+    inline-size: min(34rem, 100%);
+    /* Centred while it fits; auto margins, unlike centring, never cut off the top. */
+    margin-block: auto;
     text-align: center;
   }
   h1 {
@@ -180,8 +186,9 @@
     padding-inline: var(--space-inset-sm);
     font-family: var(--font-family-mono);
     font-size: var(--font-size-caption);
-    overflow: hidden;
-    text-overflow: ellipsis;
-    white-space: nowrap;
+    /* The whole path is shown: the names at both ends can be the same on every stick. */
+    padding-block: var(--space-inset-sm);
+    text-align: start;
+    overflow-wrap: anywhere;
   }
 </style>
