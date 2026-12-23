@@ -48,8 +48,11 @@
     display: grid;
     gap: var(--space-stack-sm);
   }
+  /* Equal widths: a tab never moves when a count changes or the active label turns heavier. */
   .tabs-list {
-    display: flex;
+    display: grid;
+    grid-auto-flow: column;
+    grid-auto-columns: minmax(0, 1fr);
     gap: var(--space-inline-xs);
     padding: var(--tabs-list-padding);
     border: 1px solid var(--color-border-subtle);
@@ -58,7 +61,7 @@
   }
   .tabs-trigger {
     height: var(--tabs-trigger-height);
-    padding-inline: var(--space-inset-md);
+    padding-inline: var(--space-inset-sm);
     border: 0;
     border-radius: var(--radius-control);
     background: none;

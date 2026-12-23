@@ -162,6 +162,13 @@
       "$value": "420px"
     }
   },
+  "libraryHealth": {
+    "$type": "dimension",
+    "height": {
+      "$value": "40rem",
+      "$description": "The dialog keeps this height in every state, so its title, tabs and buttons never move."
+    }
+  },
   "tooltip": {
     "$type": "dimension",
     "paddingInline": {
