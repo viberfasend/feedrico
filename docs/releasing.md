@@ -33,7 +33,8 @@ Gatekeeper.
 1. Actions → **Release PR** → Run workflow on `main`, or `gh workflow run release-pr.yml --ref main`.
 2. It opens (or updates) the pull request `chore(release): X.Y.Z` from the branch `release/next`,
    with the version in every file and a new section in [`CHANGELOG.md`](../CHANGELOG.md). It also
-   starts CI on that branch.
+   starts CI on that branch, on Linux, Windows and macOS. Ordinary pull requests skip macOS, so this
+   is where a macOS problem first shows up.
 3. Check the changelog section; it becomes the release notes. Rewrite unclear lines in the pull
    request if you like, in extra commits.
 4. Squash and merge, keeping the title `chore(release): X.Y.Z`.

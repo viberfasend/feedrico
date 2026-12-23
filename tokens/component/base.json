@@ -126,6 +126,10 @@
     },
     "wideWidth": {
       "$value": "46rem"
+    },
+    "listHeight": {
+      "$description": "Fixed height of dialogs around a list. The list takes the slack and scrolls, so the dialog does not move when content arrives or changes.",
+      "$value": "34rem"
     }
   },
   "settings": {
