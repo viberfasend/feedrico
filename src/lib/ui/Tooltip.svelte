@@ -44,6 +44,8 @@
     /* bits-ui copies this onto the positioned wrapper. */
     z-index: var(--layer-popover);
     padding: var(--tooltip-padding-block) var(--tooltip-padding-inline);
+    /* Like menus and toasts: without an edge it vanishes on a dialog in the dark theme. */
+    border: 1px solid var(--color-border-default);
     border-radius: var(--radius-control);
     background: var(--color-surface-overlay);
     color: var(--color-text-default);

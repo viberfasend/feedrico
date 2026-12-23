@@ -15,7 +15,8 @@
         "$value": "{palette.dusk.800}"
       },
       "hover": {
-        "$value": "{palette.dusk.800}"
+        "$description": "One step off surface.raised, so a hovered row shows inside dialogs, menus and cards too.",
+        "$value": "{palette.dusk.750}"
       },
       "selected": {
         "$value": "{palette.dusk.700}"
@@ -43,7 +44,7 @@
     },
     "border": {
       "subtle": {
-        "$value": "{palette.dusk.800}"
+        "$value": "{palette.dusk.700}"
       },
       "default": {
         "$value": "{palette.dusk.400}"
