@@ -73,8 +73,9 @@ impl Library {
 }
 
 /// The same Feed whatever the scheme, `www.` host prefix, trailing slash or fragment:
-/// `http://x/feed/` and `https://www.x/feed` are one Feed for suggestions.
-fn url_key(url: &str) -> String {
+/// `http://x/feed/` and `https://www.x/feed` are one Feed for suggestions and for finding
+/// duplicate Feeds.
+pub(crate) fn url_key(url: &str) -> String {
     match Url::parse(url) {
         Ok(u) => {
             let host = u.host_str().unwrap_or_default().to_ascii_lowercase();

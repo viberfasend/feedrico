@@ -1,11 +1,15 @@
-//! Library health: stale Feeds and empty Folders.
+//! Library health: stale Feeds, duplicate Feeds and empty Folders.
 //!
 //! A Feed can be healthy (fetches fine) yet stale — it has published nothing in a long time.
 //! This module provides queries to find stale Feeds and empty Folders for the Library Health
 //! dialog (issue #153).
 
+use std::cmp::Reverse;
+use std::collections::HashMap;
+
 use serde::{Deserialize, Serialize};
 
+use crate::suggest::url_key;
 use crate::{Library, Result};
 
 /// Default staleness threshold in seconds (6 months).
@@ -17,6 +21,8 @@ pub const DEFAULT_STALE_SECONDS: i64 = 6 * 30 * 24 * 60 * 60;
 pub struct FeedHealth {
     pub id: i64,
     pub title: String,
+    /// The feed URL: what tells two Feeds of one website apart.
+    pub url: String,
     /// The Folder this Feed is in, if any.
     pub folder_id: Option<i64>,
     pub folder_name: Option<String>,
@@ -26,6 +32,8 @@ pub struct FeedHealth {
     pub newest_article_date: Option<i64>,
     /// Number of Articles in this Feed.
     pub article_count: i64,
+    /// Number of Starred Articles in this Feed: unsubscribing removes them too.
+    pub starred_count: i64,
     /// Whether this Feed is currently broken (has a last_error).
     pub is_broken: bool,
     /// The Feed's last error message, if any.
@@ -45,16 +53,26 @@ pub struct EmptyFolder {
     pub position: i64,
 }
 
-/// A group of Feeds that look like duplicates: same title (case-insensitive) or same site_url.
-/// The UI shows them so the user can unsubscribe from the redundant ones.
+/// Why the Feeds of a `DuplicateGroup` belong together.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub enum DuplicateReason {
+    /// Every Feed has the same feed URL apart from its spelling: http or https, `www.`, a
+    /// trailing slash. (Identical URLs can't occur: `feed.url` is unique.)
+    SameUrl,
+    /// Same title and same website, but different feed URLs: often RSS and Atom of one blog, but
+    /// they can also be two different Feeds.
+    SameTitleAndSite,
+}
+
+/// Feeds that look like one Feed followed several times. A Feed is in at most one group, and a
+/// group has at least two Feeds, so a group is redundant by exactly `feeds.len() - 1`.
 #[derive(Debug, Clone, Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct DuplicateGroup {
-    /// Why these Feeds are grouped: "title" or "site_url".
-    pub reason: String,
-    /// The shared title or site_url that caused the grouping.
-    pub key: String,
-    /// The Feeds in this group, with their health info.
+    pub reason: DuplicateReason,
+    /// Best to keep first: a working Feed before a broken one, then the most Articles, then the
+    /// oldest subscription.
     pub feeds: Vec<FeedHealth>,
 }
 
@@ -123,8 +141,16 @@ impl Library {
                         SELECT m.hash
                         FROM media m
                         WHERE m.hash = f.favicon_hash
-                    ) AS favicon
+                    ) AS favicon,
+                    f.url,
+                    coalesce(s.starred, 0)
                 FROM feed f
+                LEFT JOIN (
+                    SELECT feed_id, count(*) AS starred
+                    FROM article
+                    WHERE is_starred = 1
+                    GROUP BY feed_id
+                ) s ON s.feed_id = f.id
                 ORDER BY
                     CASE WHEN f.folder_id IS NULL THEN 0 ELSE 1 END,
                     f.folder_id,
@@ -135,11 +161,13 @@ impl Library {
                 Ok(FeedHealth {
                     id: r.get(0)?,
                     title: r.get(1)?,
+                    url: r.get(11)?,
                     folder_id: r.get(2)?,
                     folder_name: None,
                     last_success_at: r.get(3)?,
                     newest_article_date: r.get(7)?,
                     article_count: r.get(8)?,
+                    starred_count: r.get(12)?,
                     is_broken: r.get::<_, Option<String>>(4)?.is_some(),
                     last_error: r.get(4)?,
                     site_url: r.get(5)?,
@@ -269,60 +297,63 @@ impl Library {
         Ok((stale_only + zero_count, zero_count, empty_count))
     }
 
-    /// Find groups of Feeds that look like duplicates: same title (case-insensitive) or same
-    /// site_url. Returns groups with at least 2 Feeds each, ordered by group size descending.
+    /// Finds Feeds that look like one Feed followed several times (see `DuplicateReason`).
+    ///
+    /// A shared website alone is no reason: posts and comments, or one Feed per category, are
+    /// different Feeds. Neither is a shared title alone: many blogs are called "Blog". Groups
+    /// that share a Feed are merged, so cleaning up one can never undo what was kept in another.
+    /// The order is stable: sure duplicates first, then by title.
     pub fn duplicate_feeds(&self) -> Result<Vec<DuplicateGroup>> {
-        let all = self.feed_health()?;
-        let mut groups: Vec<DuplicateGroup> = Vec::new();
-
-        // Group by title (case-insensitive)
-        let mut by_title: std::collections::HashMap<String, Vec<FeedHealth>> =
-            std::collections::HashMap::new();
-        for feed in &all {
-            let key = feed.title.to_lowercase();
-            by_title.entry(key).or_default().push(feed.clone());
-        }
-        for (_title_lower, feeds) in by_title {
-            if feeds.len() >= 2 {
-                let key = feeds[0].title.clone();
-                groups.push(DuplicateGroup {
-                    reason: "title".into(),
-                    key,
-                    feeds,
-                });
-            }
-        }
-
-        // Group by site_url (only feeds that have one)
-        let mut by_site: std::collections::HashMap<String, Vec<FeedHealth>> =
-            std::collections::HashMap::new();
-        for feed in &all {
-            if let Some(site_url) = &feed.site_url {
-                by_site
-                    .entry(site_url.clone())
-                    .or_default()
-                    .push(feed.clone());
-            }
-        }
-        for (site_url, feeds) in by_site {
-            if feeds.len() >= 2 {
-                groups.push(DuplicateGroup {
-                    reason: "site_url".into(),
-                    key: site_url,
-                    feeds,
-                });
-            }
-        }
-
-        // Sort by group size descending, then by reason
-        groups.sort_by(|a, b| {
-            b.feeds
-                .len()
-                .cmp(&a.feeds.len())
-                .then(a.reason.cmp(&b.reason))
-        });
-        Ok(groups)
+        Ok(group_duplicates(self.feed_health()?))
     }
+}
+
+fn group_duplicates(feeds: Vec<FeedHealth>) -> Vec<DuplicateGroup> {
+    // The group of each Feed, as an index into `groups` (merged ones are left empty).
+    let mut group_of: Vec<usize> = (0..feeds.len()).collect();
+    let mut groups: Vec<Vec<usize>> = (0..feeds.len()).map(|i| vec![i]).collect();
+    let mut join = |a: usize, b: usize| {
+        let (to, from) = (group_of[a], group_of[b]);
+        if to != from {
+            for member in std::mem::take(&mut groups[from]) {
+                group_of[member] = to;
+                groups[to].push(member);
+            }
+        }
+    };
+
+    let url_keys: Vec<String> = feeds.iter().map(|f| url_key(&f.url)).collect();
+    let mut by_url: HashMap<&str, usize> = HashMap::new();
+    let mut by_title_and_site: HashMap<(String, String), usize> = HashMap::new();
+    for (i, feed) in feeds.iter().enumerate() {
+        join(*by_url.entry(&url_keys[i]).or_insert(i), i);
+        if let Some(site_url) = &feed.site_url {
+            let key = (feed.title.trim().to_lowercase(), url_key(site_url));
+            join(*by_title_and_site.entry(key).or_insert(i), i);
+        }
+    }
+
+    let mut feeds: Vec<Option<FeedHealth>> = feeds.into_iter().map(Some).collect();
+    let mut result: Vec<DuplicateGroup> = groups
+        .into_iter()
+        .filter(|members| members.len() >= 2)
+        .map(|members| {
+            let same_url = members.iter().all(|&i| url_keys[i] == url_keys[members[0]]);
+            let mut feeds: Vec<FeedHealth> =
+                members.iter().filter_map(|&i| feeds[i].take()).collect();
+            feeds.sort_by_key(|f| (f.is_broken, Reverse(f.article_count), f.id));
+            DuplicateGroup {
+                reason: if same_url {
+                    DuplicateReason::SameUrl
+                } else {
+                    DuplicateReason::SameTitleAndSite
+                },
+                feeds,
+            }
+        })
+        .collect();
+    result.sort_by_cached_key(|g| (g.reason, g.feeds[0].title.to_lowercase(), g.feeds[0].id));
+    result
 }
 
 #[cfg(test)]
@@ -631,11 +662,13 @@ mod tests {
         let fresh = FeedHealth {
             id: 1,
             title: "Fresh".to_string(),
+            url: "https://example.com/feed".to_string(),
             folder_id: None,
             folder_name: None,
             last_success_at: Some(now),
             newest_article_date: Some(now - (30 * 24 * 60 * 60)), // 1 month ago
             article_count: 5,
+            starred_count: 0,
             is_broken: false,
             last_error: None,
             site_url: None,
@@ -647,11 +680,13 @@ mod tests {
         let stale = FeedHealth {
             id: 2,
             title: "Stale".to_string(),
+            url: "https://example.com/feed".to_string(),
             folder_id: None,
             folder_name: None,
             last_success_at: Some(now - (7 * 30 * 24 * 60 * 60)),
             newest_article_date: Some(now - (7 * 30 * 24 * 60 * 60)), // 7 months ago
             article_count: 3,
+            starred_count: 0,
             is_broken: false,
             last_error: None,
             site_url: None,
@@ -663,11 +698,13 @@ mod tests {
         let zero = FeedHealth {
             id: 3,
             title: "Zero".to_string(),
+            url: "https://example.com/feed".to_string(),
             folder_id: None,
             folder_name: None,
             last_success_at: None,
             newest_article_date: None,
             article_count: 0,
+            starred_count: 0,
             is_broken: false,
             last_error: None,
             site_url: None,
@@ -680,99 +717,188 @@ mod tests {
         );
     }
 
-    #[test]
-    fn duplicate_feeds_finds_same_title_groups() {
+    /// (url, title, site_url) for each Feed; ids are 1, 2, 3… in this order.
+    fn library_with(feeds: &[(&str, &str, Option<&str>)]) -> (tempfile::TempDir, Library) {
         let root = tempfile::tempdir().unwrap();
         let library = Library::create(&root.path().join(DIR_NAME)).unwrap();
-        library
-            .import_opml(&[
-                opml_feed("https://a.example/feed.xml", None),
-                opml_feed("https://a.example/feed.json", None),
-                opml_feed("https://b.example/feed", None),
-            ])
-            .unwrap();
-        // Rename two feeds to have the same title
-        let conn = library.conn();
-        conn.execute(
-            "UPDATE feed SET title = 'Obsidian Blog' WHERE id IN (1, 2)",
-            [],
-        )
-        .unwrap();
+        for (i, (url, title, site_url)) in feeds.iter().enumerate() {
+            library
+                .conn()
+                .execute(
+                    "INSERT INTO feed (id, url, title, site_url) VALUES (?1, ?2, ?3, ?4)",
+                    rusqlite::params![i as i64 + 1, url, title, site_url],
+                )
+                .unwrap();
+        }
+        (root, library)
+    }
 
-        let groups = library.duplicate_feeds().unwrap();
-        assert_eq!(groups.len(), 1);
-        assert_eq!(groups[0].reason, "title");
-        assert_eq!(groups[0].key, "Obsidian Blog");
-        assert_eq!(groups[0].feeds.len(), 2);
+    fn add_articles(library: &Library, feed_id: i64, count: usize, starred: usize) {
+        for i in 0..count {
+            library
+                .conn()
+                .execute(
+                    "INSERT INTO article (feed_id, identity, first_seen_at, article_date, is_starred)
+                     VALUES (?1, ?2, 100, 1000, ?3)",
+                    rusqlite::params![feed_id, format!("a{i}"), i < starred],
+                )
+                .unwrap();
+        }
+    }
+
+    /// The groups as (reason, Feed ids in order).
+    fn groups(library: &Library) -> Vec<(DuplicateReason, Vec<i64>)> {
+        library
+            .duplicate_feeds()
+            .unwrap()
+            .into_iter()
+            .map(|g| (g.reason, g.feeds.iter().map(|f| f.id).collect()))
+            .collect()
+    }
+
+    use DuplicateReason::{SameTitleAndSite, SameUrl};
+
+    #[test]
+    fn duplicate_feeds_finds_other_spellings_of_one_feed_url() {
+        let (_root, library) = library_with(&[
+            ("https://a.example/feed", "A", None),
+            ("http://www.a.example/feed/", "My favourite", None),
+            ("https://a.example/feed?format=atom", "A", None),
+            ("https://b.example/feed", "B", None),
+        ]);
+        assert_eq!(groups(&library), [(SameUrl, vec![1, 2])]);
     }
 
     #[test]
-    fn duplicate_feeds_finds_same_site_url_groups() {
-        let root = tempfile::tempdir().unwrap();
-        let library = Library::create(&root.path().join(DIR_NAME)).unwrap();
-        library
-            .import_opml(&[
-                opml_feed("https://obsidian.md/feed.xml", None),
-                opml_feed("https://obsidian.md/changelog.xml", None),
-                opml_feed("https://other.example/feed", None),
-            ])
-            .unwrap();
-        // Set the same site_url on two feeds
-        let conn = library.conn();
-        conn.execute(
-            "UPDATE feed SET site_url = 'https://obsidian.md/' WHERE id IN (1, 2)",
-            [],
-        )
-        .unwrap();
+    fn duplicate_feeds_finds_same_title_on_the_same_website() {
+        let (_root, library) = library_with(&[
+            (
+                "https://a.example/rss.xml",
+                "A Blog",
+                Some("https://a.example"),
+            ),
+            (
+                "https://feeds.example/a",
+                " a blog ",
+                Some("http://www.a.example/"),
+            ),
+        ]);
+        assert_eq!(groups(&library), [(SameTitleAndSite, vec![1, 2])]);
+    }
 
-        let groups = library.duplicate_feeds().unwrap();
-        assert_eq!(groups.len(), 1);
-        assert_eq!(groups[0].reason, "site_url");
-        assert_eq!(groups[0].key, "https://obsidian.md/");
-        assert_eq!(groups[0].feeds.len(), 2);
+    // Bug (0.7.0): a shared website or a shared title alone was called a duplicate, so posts and
+    // comments of one blog, or two unrelated blogs called "Blog", were offered for removal.
+    #[test]
+    fn duplicate_feeds_leaves_different_feeds_alone() {
+        let (_root, library) = library_with(&[
+            (
+                "https://a.example/feed",
+                "A Blog",
+                Some("https://a.example/"),
+            ),
+            (
+                "https://a.example/comments/feed",
+                "Comments on A Blog",
+                Some("https://a.example/"),
+            ),
+            ("https://b.example/feed", "Blog", Some("https://b.example/")),
+            ("https://c.example/feed", "Blog", Some("https://c.example/")),
+            // Without a website, a title says too little.
+            ("https://d.example/feed", "Blog", None),
+            ("https://e.example/feed", "Blog", None),
+        ]);
+        assert!(groups(&library).is_empty());
+    }
+
+    // Bug (0.7.0): a pair with the same title and the same website was listed twice and counted
+    // as four Feeds.
+    #[test]
+    fn duplicate_feeds_lists_a_feed_once_whatever_it_shares() {
+        let site = Some("https://a.example/");
+        let (_root, library) = library_with(&[
+            ("https://a.example/feed", "A", site),
+            ("http://a.example/feed", "A", site),
+        ]);
+        assert_eq!(groups(&library), [(SameUrl, vec![1, 2])]);
+    }
+
+    // 1 and 2 share a feed URL, 2 and 3 a title and website. As two groups, cleaning up one could
+    // remove the Feed that the other one keeps.
+    #[test]
+    fn duplicate_feeds_merges_groups_that_share_a_feed() {
+        let site = Some("https://a.example/");
+        let (_root, library) = library_with(&[
+            ("https://a.example/feed", "Renamed", site),
+            ("http://a.example/feed", "A", site),
+            ("https://a.example/atom.xml", "A", site),
+        ]);
+        // Not every address is the same, so this is only a possible duplicate.
+        assert_eq!(groups(&library), [(SameTitleAndSite, vec![1, 2, 3])]);
     }
 
     #[test]
-    fn duplicate_feeds_returns_empty_when_no_duplicates() {
-        let root = tempfile::tempdir().unwrap();
-        let library = Library::create(&root.path().join(DIR_NAME)).unwrap();
+    fn duplicate_feeds_puts_the_feed_to_keep_first() {
+        let (_root, library) = library_with(&[
+            ("https://a.example/feed", "Broken, most Articles", None),
+            ("http://a.example/feed", "Fewer Articles", None),
+            ("https://www.a.example/feed", "Works, more Articles", None),
+            (
+                "http://www.a.example/feed",
+                "Works, as many, but newer",
+                None,
+            ),
+        ]);
         library
-            .import_opml(&[
-                opml_feed("https://a.example/feed", None),
-                opml_feed("https://b.example/feed", None),
-                opml_feed("https://c.example/feed", None),
-            ])
+            .conn()
+            .execute("UPDATE feed SET last_error = 'HTTP 404' WHERE id = 1", [])
             .unwrap();
+        for (id, count) in [(1, 9), (2, 1), (3, 3), (4, 3)] {
+            add_articles(&library, id, count, 0);
+        }
+        assert_eq!(groups(&library), [(SameUrl, vec![3, 4, 2, 1])]);
+    }
 
-        let groups = library.duplicate_feeds().unwrap();
-        assert!(groups.is_empty());
+    // Bug (0.7.0): the groups came out of a HashMap, so they changed places on every reload.
+    #[test]
+    fn duplicate_feeds_come_in_the_same_order_every_time() {
+        let feeds: Vec<(String, String)> = (0..20)
+            .flat_map(|i| {
+                [
+                    (format!("https://{i}.example/feed"), format!("Blog {i:02}")),
+                    (format!("http://{i}.example/feed"), format!("Blog {i:02}")),
+                ]
+            })
+            .collect();
+        let mut rows: Vec<(&str, &str, Option<&str>)> = feeds
+            .iter()
+            .map(|(url, title)| (url.as_str(), title.as_str(), None))
+            .collect();
+        // Only possible duplicates come after the sure ones, whatever their title.
+        rows.push(("https://x.example/rss", "AAA", Some("https://x.example")));
+        rows.push(("https://x.example/atom", "AAA", Some("https://x.example")));
+        let (_root, library) = library_with(&rows);
+
+        let first = groups(&library);
+        let expected: Vec<Vec<i64>> = (0..21).map(|i| vec![i * 2 + 1, i * 2 + 2]).collect();
+        assert_eq!(
+            first.iter().map(|g| g.1.clone()).collect::<Vec<_>>(),
+            expected
+        );
+        for _ in 0..5 {
+            assert_eq!(groups(&library), first);
+        }
     }
 
     #[test]
-    fn duplicate_feeds_groups_sorted_by_size_descending() {
-        let root = tempfile::tempdir().unwrap();
-        let library = Library::create(&root.path().join(DIR_NAME)).unwrap();
-        library
-            .import_opml(&[
-                opml_feed("https://a1.example", None),
-                opml_feed("https://a2.example", None),
-                opml_feed("https://a3.example", None),
-                opml_feed("https://b1.example", None),
-                opml_feed("https://b2.example", None),
-            ])
-            .unwrap();
-        let conn = library.conn();
-        conn.execute(
-            "UPDATE feed SET title = 'Group A' WHERE id IN (1, 2, 3)",
-            [],
-        )
-        .unwrap();
-        conn.execute("UPDATE feed SET title = 'Group B' WHERE id IN (4, 5)", [])
-            .unwrap();
-
-        let groups = library.duplicate_feeds().unwrap();
-        assert_eq!(groups.len(), 2);
-        assert_eq!(groups[0].feeds.len(), 3, "larger group first");
-        assert_eq!(groups[1].feeds.len(), 2);
+    fn feed_health_counts_starred_articles() {
+        let (_root, library) = library_with(&[
+            ("https://a.example/feed", "A", None),
+            ("https://b.example/feed", "B", None),
+        ]);
+        add_articles(&library, 1, 5, 2);
+        let health = library.feed_health().unwrap();
+        assert_eq!(health[0].url, "https://a.example/feed");
+        assert_eq!((health[0].article_count, health[0].starred_count), (5, 2));
+        assert_eq!((health[1].article_count, health[1].starred_count), (0, 0));
     }
 }

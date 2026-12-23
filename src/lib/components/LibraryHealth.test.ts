@@ -5,7 +5,7 @@
 // their tests.
 import { flushSync, mount, unmount } from 'svelte';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import type { EmptyFolder, FeedHealth, ListQuery, Sidebar } from '../api';
+import type { DuplicateGroup, EmptyFolder, FeedHealth, ListQuery, Sidebar } from '../api';
 
 const DAY = 24 * 60 * 60;
 const now = Math.floor(Date.now() / 1000);
@@ -13,11 +13,13 @@ const now = Math.floor(Date.now() / 1000);
 const health = (id: number, title: string, extra: Partial<FeedHealth> = {}): FeedHealth => ({
   id,
   title,
+  url: `https://${id}.example/feed`,
   folderId: null,
   folderName: null,
   lastSuccessAt: now - DAY,
   newestArticleDate: now - DAY,
   articleCount: 10,
+  starredCount: 0,
   isBroken: false,
   lastError: null,
   siteUrl: `https://${id}.example`,
@@ -52,7 +54,7 @@ const mockApi = {
   sidebar: vi.fn(async (): Promise<Sidebar> => emptySidebar()),
   info: vi.fn(async () => ({ path: '/lib', name: 'Lib', formatVersion: 3, feedCount: 3, portable: false })),
   feedHealth: vi.fn(async () => feeds()),
-  duplicateFeeds: vi.fn(async () => []),
+  duplicateFeeds: vi.fn(async (): Promise<DuplicateGroup[]> => []),
   emptyFolders: vi.fn(async () => folders()),
   removeEmptyFolders: vi.fn(async () => folders()),
   restoreFolders: vi.fn(async (_f: EmptyFolder[]) => {}),
@@ -86,6 +88,9 @@ const tab = (label: string) =>
   [...document.querySelectorAll<HTMLButtonElement>('.library-health-dialog [role="tab"]')].find((t) =>
     t.textContent?.startsWith(label),
   );
+/** The confirmation's own button, whatever it says after "Unsubscribe". */
+const confirmButton = () =>
+  [...document.querySelectorAll<HTMLButtonElement>('.library-health-dialog [aria-label="Confirm unsubscribe"] button')].at(-1)!;
 const toasts = () => app.toasts.map((t) => t.message);
 
 async function openTab(label: string) {
@@ -224,5 +229,115 @@ describe('Library Health', () => {
     await openDialog();
     expect(dialog()).not.toBeNull();
     expect(text()).toContain('Nothing to tidy up');
+  });
+});
+
+describe('Library Health: duplicate Feeds', () => {
+  // The core sorts the best Feed to keep first.
+  const groups = (): DuplicateGroup[] => [
+    {
+      reason: 'sameUrl',
+      feeds: [
+        health(11, 'Obsidian', { url: 'https://obsidian.example/feed' }),
+        health(12, 'Obsidian (old)', { url: 'http://obsidian.example/feed', starredCount: 2 }),
+        health(13, 'Obsidian (www)', { url: 'http://www.obsidian.example/feed', starredCount: 1 }),
+      ],
+    },
+    {
+      reason: 'sameTitleAndSite',
+      feeds: [
+        health(21, 'Ars', { url: 'https://ars.example/rss' }),
+        health(22, 'Ars', { url: 'https://ars.example/atom' }),
+      ],
+    },
+  ];
+  const radio = (id: number) => {
+    const url = groups().flatMap((g) => g.feeds).find((f) => f.id === id)!.url;
+    return [...document.querySelectorAll<HTMLInputElement>('.library-health-dialog input[type="radio"]')].find((r) =>
+      r.closest('label')?.textContent?.includes(url),
+    )!;
+  };
+
+  async function openDuplicates(value = groups()) {
+    mockApi.duplicateFeeds.mockResolvedValueOnce(value);
+    await openDialog();
+    await openTab('Duplicate');
+  }
+
+  // Bug (0.7.0): the tab counted every listed Feed (5 here), although one of each group stays.
+  it('counts the Feeds that would go, not all that are listed', async () => {
+    await openDuplicates();
+    expect(tab('Duplicate')!.textContent).toMatch(/\b3\b/);
+  });
+
+  // Bug (0.7.0): the button said "all 3 Feeds in this group" and unsubscribed from every one, so
+  // nothing was left of the Feed.
+  it('keeps one Feed of the group and names it before unsubscribing from the others', async () => {
+    await openDuplicates();
+    button('Unsubscribe from the other 2…')!.click();
+    await flush();
+    expect(mockApi.unsubscribeFeeds, 'asks first').not.toHaveBeenCalled();
+    expect(text()).toContain('Unsubscribe from the other 2 Feeds?');
+    expect(text()).toMatch(/You keep Obsidian \W*https:\/\/obsidian\.example\/feed/);
+    confirmButton().click();
+    await flush();
+    expect(mockApi.unsubscribeFeeds).toHaveBeenCalledTimes(1);
+    expect(mockApi.unsubscribeFeeds).toHaveBeenCalledWith([12, 13]);
+    expect(toasts()).toContain('Unsubscribed from 2 Feeds, kept Obsidian');
+  });
+
+  it('keeps the Feed the user picks instead', async () => {
+    await openDuplicates();
+    expect(radio(11).checked).toBe(true);
+    radio(13).click();
+    await flush();
+    expect([radio(11), radio(12), radio(13)].map((r) => r.checked)).toEqual([false, false, true]);
+    expect(radio(21).checked, 'other groups keep their choice').toBe(true);
+    button('Unsubscribe from the other 2…')!.click();
+    await flush();
+    confirmButton().click();
+    await flush();
+    expect(mockApi.unsubscribeFeeds).toHaveBeenCalledWith([11, 12]);
+  });
+
+  it('says when Starred Articles would be lost', async () => {
+    await openDuplicates();
+    button('Unsubscribe from the other 2…')!.click();
+    await flush();
+    expect(text()).toContain('including 3 Starred Articles');
+    expect(text()).toContain("can't be undone");
+    button('Cancel')!.click();
+    await flush();
+    button('Unsubscribe from the other one…')!.click();
+    await flush();
+    expect(text()).not.toMatch(/including \d+ Starred/);
+  });
+
+  it('offers no way to unsubscribe from the Feed that is kept', async () => {
+    await openDuplicates();
+    expect(button('Unsubscribe from Obsidian')).toBeUndefined();
+    expect(button('Unsubscribe from Obsidian (old)')).toBeDefined();
+    // Two Feeds: the group's own button is the only one.
+    expect(button('Unsubscribe from Ars')).toBeUndefined();
+  });
+
+  it('tells sure duplicates from possible ones and shows the feed URLs', async () => {
+    await openDuplicates();
+    expect(text()).toContain('Same address');
+    expect(text()).toContain('Possibly the same');
+    expect(text()).toContain('https://ars.example/atom');
+  });
+
+  // The choice belongs to the Feed, not to its place in the list.
+  it('keeps the choice when the list reloads', async () => {
+    await openDuplicates();
+    radio(22).click();
+    await flush();
+    mockApi.duplicateFeeds.mockResolvedValueOnce([groups()[1]!]);
+    button('Unsubscribe from Obsidian (old)')!.click();
+    await flush();
+    confirmButton().click();
+    await flush();
+    expect(radio(22).checked).toBe(true);
   });
 });

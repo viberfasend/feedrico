@@ -14,7 +14,7 @@ const axe = axeModule as unknown as {
 };
 import { flushSync, mount, unmount } from 'svelte';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import type { ArticleDetail, ArticleRow, Layout, ListQuery, Settings, Sidebar } from '../api';
+import type { ArticleDetail, ArticleRow, DuplicateGroup, Layout, ListQuery, Settings, Sidebar } from '../api';
 
 const defaultSettings = (): Settings => ({
   appearance: { theme: 'system', density: 'comfortable' },
@@ -86,12 +86,13 @@ const mockApi = {
   deleteFolder: vi.fn(async () => {}),
   feedHealth: vi.fn(async () => [
     {
-      id: 5, title: 'Rust Blog', folderId: 2, folderName: 'Tech', lastSuccessAt: 1_700_000_000,
-      newestArticleDate: 1_600_000_000, articleCount: 3, isBroken: false, lastError: null,
+      id: 5, title: 'Rust Blog', url: 'https://blog.rust-lang.org/feed.xml',
+      folderId: 2, folderName: 'Tech', lastSuccessAt: 1_700_000_000,
+      newestArticleDate: 1_600_000_000, articleCount: 3, starredCount: 0, isBroken: false, lastError: null,
       siteUrl: 'https://blog.rust-lang.org', unread: 0, favicon: null,
     },
   ]),
-  duplicateFeeds: vi.fn(async () => []),
+  duplicateFeeds: vi.fn(async (): Promise<DuplicateGroup[]> => []),
   emptyFolders: vi.fn(async () => [{ id: 9, name: 'Later', position: 3 }]),
   suggestFeeds: vi.fn(async () => [{ url: 'https://blog.rust-lang.org/inside-rust/feed.xml', title: 'Inside Rust' }]),
   openExternal: vi.fn(async () => {}),
@@ -317,6 +318,34 @@ describe('axe over every screen state', () => {
     await settle();
     flushSync();
     await expectNoViolations('library health confirmation');
+    app.libraryHealthOpen = false;
+  });
+
+  it('has no violations with duplicate Feeds in the Library Health dialog, and while confirming', async () => {
+    const [feed] = await mockApi.feedHealth();
+    mockApi.duplicateFeeds.mockResolvedValueOnce([
+      { reason: 'sameUrl', feeds: [feed!, { ...feed!, id: 6, url: 'http://blog.rust-lang.org/feed.xml', starredCount: 1 }] },
+    ]);
+    await mountReady('list');
+    app.libraryHealthOpen = true;
+    const settled = async () => {
+      for (let i = 0; i < 3; i++) {
+        await settle();
+        flushSync();
+      }
+    };
+    await settled();
+    [...document.querySelectorAll<HTMLButtonElement>('.library-health-dialog [role="tab"]')]
+      .find((t) => t.textContent?.startsWith('Duplicate'))!
+      .click();
+    await settled();
+    expect(document.querySelectorAll('.library-health-dialog input[type="radio"]')).toHaveLength(2);
+    await expectNoViolations('library health, duplicates tab');
+    [...document.querySelectorAll<HTMLButtonElement>('.library-health-dialog button')]
+      .find((b) => b.textContent?.includes('Unsubscribe from the other'))!
+      .click();
+    await settled();
+    await expectNoViolations('library health, duplicates confirmation');
     app.libraryHealthOpen = false;
   });
 
