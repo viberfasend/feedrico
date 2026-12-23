@@ -5,6 +5,7 @@
 // in the dialog and as a toast. Bugs from 0.6.0 are named above their tests.
 import { flushSync, mount, unmount } from 'svelte';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import source from './FeedSuggestions.svelte?raw';
 import type { FeedNode, ListQuery, Sidebar, Suggestion } from '../api';
 
 const feed = (id: number, title: string, siteUrl: string | null): FeedNode => ({
@@ -202,6 +203,72 @@ describe('Suggest Feeds', () => {
     expect(text()).toContain('Couldn’t look for Feeds on blog.rust-lang.org');
     expect(text()).toContain('timed out');
     expect(toasts().some((t) => t.startsWith('Couldn’t look for Feeds') && t.includes('timed out'))).toBe(true);
+  });
+
+  it('runs the same search again after an error', async () => {
+    await mountApp();
+    feedSuggestions.start(5);
+    pending.reject({ kind: 'network', message: 'timed out' });
+    await flush();
+    pending = deferred<Suggestion[]>();
+    button('Try again')!.click();
+    await flush();
+    expect(mockApi.suggestFeeds).toHaveBeenCalledTimes(2);
+    expect(mockApi.suggestFeeds).toHaveBeenLastCalledWith(5);
+    expect(text()).toContain('Looking for Feeds on blog.rust-lang.org');
+    expect(button('Try again')).toBeUndefined();
+  });
+
+  // Bug (0.7.0): Dismiss removed the focused button, so a keyboard user lost their place.
+  it('keeps the focus in the list while dismissing, then moves it to Close', async () => {
+    await mountApp();
+    feedSuggestions.start(5);
+    pending.resolve([POSTS, INSIDE]);
+    await flush();
+    button('Dismiss Posts')!.focus();
+    button('Dismiss Posts')!.click();
+    await flush();
+    expect(document.activeElement).toBe(button('Dismiss Inside Rust'));
+    button('Dismiss Inside Rust')!.click();
+    await flush();
+    expect(document.activeElement).toBe(button('Close'));
+  });
+
+  // Bug (0.7.0): Follow disabled the focused button; the focus jumped to the Folder select, where
+  // the next arrow key silently changed the Folder.
+  it('keeps the focus on the row that was followed', async () => {
+    await mountApp();
+    feedSuggestions.start(5);
+    pending.resolve([POSTS, INSIDE]);
+    await flush();
+    button('Follow Inside Rust')!.focus();
+    button('Follow Inside Rust')!.click();
+    await flush();
+    expect(document.activeElement?.closest('li')?.textContent).toContain('Inside Rust');
+  });
+
+  it('moves the focus to Close after Dismiss all', async () => {
+    await mountApp();
+    feedSuggestions.start(5);
+    pending.resolve([POSTS, INSIDE]);
+    await flush();
+    button('Dismiss all')!.focus();
+    button('Dismiss all')!.click();
+    await flush();
+    expect(document.activeElement).toBe(button('Close'));
+  });
+
+  // Bugs (0.7.0), only visible with a real layout, so the rules themselves are guarded: one long
+  // title or address widened every row and pushed Follow and Dismiss out of the dialog; and the
+  // dialog grew from its middle when the results came in.
+  it('keeps the buttons in view and the dialog at one height', () => {
+    const rule = (selector: string) =>
+      [...source.matchAll(/^ {2}(\S[^{}]*?) \{([^}]*)\}/gm)]
+        .filter((m) => m[1]!.split(/,\s*/).includes(selector))
+        .map((m) => m[2])
+        .join('\n');
+    expect(rule('.suggestions')).toContain('grid-template-columns: minmax(0, 1fr)');
+    expect(rule(':global(div.dialog.feed-suggestions-dialog)')).toMatch(/^\s*height: min\(var\(--dialog-list-height\)/m);
   });
 
   it('says when the site offers nothing new', async () => {
