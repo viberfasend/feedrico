@@ -12,6 +12,7 @@
   import Sidebar from './lib/components/Sidebar.svelte';
   import Toasts from './lib/components/Toasts.svelte';
   import Welcome from './lib/components/Welcome.svelte';
+  import { dialogOpen, menuOpen } from './lib/overlays';
   import { pageReader } from './lib/paging';
   import { panes } from './lib/pane-state.svelte';
   import { layoutPanes, listRange, sidebarRange, slideOverRange, type PaneLimits } from './lib/panes';
@@ -102,25 +103,40 @@
     Math.min(Math.max(panes.slideOver ?? slideOverDefault, slideOverBounds.min), slideOverBounds.max),
   );
 
-  // Keyboard-first reading (spec: "Keyboard"). Shortcuts never fire while typing.
+  // What was open when the key went down. Read in the capture phase: a dialog or menu that closes
+  // on this very key is gone from the page by the time the event bubbles up to the window.
+  let behindDialog = false;
+  let behindMenu = false;
+  function onKeydownCapture() {
+    behindDialog = dialogOpen();
+    behindMenu = menuOpen();
+  }
+
+  /** Controls with their own Enter and Space. */
+  const CONTROL = 'button, a, summary, [role="tab"], [role="menuitem"]';
+
+  // Keyboard-first reading (spec: "Keyboard"). Shortcuts never fire while typing, nor behind an
+  // open dialog or menu.
   function onKeydown(event: KeyboardEvent) {
     // Ctrl/⌘+K toggles the command palette, even from inside the search field, but not while
     // another dialog is open.
     if ((event.metaKey || event.ctrlKey) && event.key.toLowerCase() === 'k') {
       event.preventDefault();
-      if (!app.addFeedOpen) app.paletteOpen = !app.paletteOpen;
+      if (app.paletteOpen) app.paletteOpen = false;
+      else if (!behindDialog) app.paletteOpen = true;
       return;
     }
-    // Ctrl/⌘+, toggles the Settings dialog.
+    // Ctrl/⌘+, toggles the Settings dialog; from the palette it replaces the palette.
     if ((event.metaKey || event.ctrlKey) && event.key === ',') {
       event.preventDefault();
       if (app.settingsOpen) app.settingsOpen = false;
-      else if (!app.addFeedOpen) {
+      else if (app.paletteOpen || !behindDialog) {
         app.paletteOpen = false;
         void app.openSettings();
       }
       return;
     }
+    if (behindDialog || behindMenu) return;
     if (app.phase !== 'ready' || event.metaKey || event.ctrlKey || event.altKey) return;
     if (event.key === 'F6') {
       event.preventDefault();
@@ -137,7 +153,6 @@
       ArrowLeft: () => app.moveSpatial('left'),
       ArrowRight: () => app.moveSpatial('right'),
       v: () => app.cycleLayout(),
-      Enter: () => app.isGrid && !app.readerOpen && app.openReader(),
       Escape: () => app.closeReader(),
       s: () => void app.toggleStar(),
       m: () => void app.toggleRead(),
@@ -148,9 +163,20 @@
       A: () => app.markAllRead(),
       '/': () => document.getElementById('search')?.focus(),
     };
+    const control = target instanceof HTMLElement ? target.closest(CONTROL) : null;
+    if (event.key === 'Enter') {
+      if (!app.isGrid || app.readerOpen) return;
+      // Cards and tiles are buttons, but the arrow keys move the selection and not the focus, so
+      // Enter opens the selected Article. With none selected, the focused card opens itself.
+      const card = control?.getAttribute('role') === 'option';
+      if (control && !(card && app.selectedIndex !== null)) return;
+      event.preventDefault();
+      app.openReader();
+      return;
+    }
     if (event.key === ' ') {
       // On a button or link Space is that control's own key.
-      if (target instanceof HTMLElement && target.closest('button, a, summary, [role="tab"], [role="menuitem"]')) return;
+      if (control) return;
       event.preventDefault();
       const reader = app.article ? document.getElementById('pane-reader') : null;
       if (!reader) {
@@ -168,7 +194,7 @@
   }
 </script>
 
-<svelte:window onkeydown={onKeydown} bind:innerWidth={windowWidth} />
+<svelte:window onkeydowncapture={onKeydownCapture} onkeydown={onKeydown} bind:innerWidth={windowWidth} />
 
 {#if showGallery}
   {#await import('./lib/components/Gallery.svelte') then { default: Gallery }}

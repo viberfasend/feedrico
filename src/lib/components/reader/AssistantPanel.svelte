@@ -5,6 +5,7 @@
   import { onDestroy, onMount, untrack } from 'svelte';
   import { assistantNames } from '../../assistant';
   import { assist, describeError } from '../../assistant-state.svelte';
+  import { dialogOpen } from '../../overlays';
   import { app } from '../../state.svelte';
   import Button from '../../ui/Button.svelte';
   import Input from '../../ui/Input.svelte';
@@ -40,11 +41,11 @@
   });
 
   /** The reader's shortcuts: `i` toggles the Assistant menu, `u` summarizes the Article (#116).
-   *  Never while typing, with modifiers, or with a menu open. */
+   *  Never while typing, with modifiers, behind a dialog, or with a menu open. */
   function onKeydown(event: KeyboardEvent) {
     if (event.key !== 'i' && event.key !== 'u') return;
     if (event.metaKey || event.ctrlKey || event.altKey || event.defaultPrevented) return;
-    if (app.phase !== 'ready' || !assist.available) return;
+    if (app.phase !== 'ready' || !assist.available || dialogOpen()) return;
     const target = event.target;
     if (target instanceof HTMLElement && target.closest('input, textarea, select, [contenteditable="true"]')) return;
     if (event.key === 'u' && target instanceof HTMLElement && target.closest('[role="menu"]')) return;
