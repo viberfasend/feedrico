@@ -265,7 +265,7 @@
         ondrop={(e) => drop(e, null)}
       >
         {#each app.sidebar.folders as folder (folder.id)}
-          <li>
+          <li class="folder-group">
             <div class="folder-row">
               <button
                 class="disclosure"
@@ -429,7 +429,6 @@
     padding: 0 var(--space-inset-sm) var(--space-inset-sm);
   }
   .goto-row {
-    border: 1px solid var(--color-border-default);
     color: var(--color-text-muted);
   }
   .key {
@@ -467,6 +466,10 @@
   .group + .group {
     margin-block-start: var(--space-stack-lg);
   }
+  /* Where the Folders end and the top-level Feeds begin. */
+  .folder-group + li:not(.folder-group) {
+    margin-block-start: var(--space-stack-sm);
+  }
   .row {
     display: flex;
     align-items: center;
@@ -496,14 +499,17 @@
     color: var(--color-text-default);
     font-weight: var(--font-weight-medium);
   }
+  /* Two columns, icons and names: a Folder's chevron stands in the icon column and its name in the
+     name column, like a Smart View. Its Feeds' icons start under that name. */
   .row.nested {
-    padding-inline-start: calc(var(--sidebar-row-padding-inline) + var(--space-inset-lg) + var(--space-inline-xs));
+    padding-inline-start: calc(var(--sidebar-row-padding-inline) + var(--feed-icon-size) + var(--space-inline-sm));
   }
   .row.folder {
     /* Fill what the disclosure button leaves; `.row`'s 100% would overflow the sidebar by its width. */
     flex: 1;
     min-width: 0;
     width: auto;
+    padding-inline-start: var(--space-inline-sm);
     font-weight: var(--font-weight-medium);
   }
   .title {
@@ -515,6 +521,8 @@
   }
   .count {
     font-size: var(--font-size-caption);
+    /* Quiet in every row, also where the name is medium (Folders, the current View). */
+    font-weight: var(--font-weight-regular);
     font-variant-numeric: tabular-nums;
     color: var(--color-text-muted);
   }
@@ -542,9 +550,11 @@
     display: inline-flex;
     align-items: center;
     justify-content: center;
-    width: var(--sidebar-row-height);
+    flex: none;
+    width: calc(var(--sidebar-row-padding-inline) + var(--feed-icon-size));
     height: var(--sidebar-row-height);
     padding: 0;
+    padding-inline-start: var(--sidebar-row-padding-inline);
     border: 0;
     background: none;
     color: var(--color-text-muted);

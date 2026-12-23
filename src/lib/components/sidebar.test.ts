@@ -41,4 +41,16 @@ describe('Sidebar tree', () => {
     expect(rule).toMatch(/min-width:\s*0/);
     expect(rule).toMatch(/width:\s*auto/);
   });
+
+  // Folder names used to sit 8 px right of the Smart View names, and their Feeds' icons 12 px left
+  // of the Folder name. One icon column and one name column, in every Density.
+  it('puts Folder names in the name column and their Feeds’ icons under it', () => {
+    const rule = (selector: string) => new RegExp(`\\n {2}${selector} \\{([^}]*)\\}`).exec(source)?.[1] ?? '';
+    const iconColumn = String.raw`var\(--sidebar-row-padding-inline\) \+ var\(--feed-icon-size\)`;
+    expect(rule('\\.disclosure')).toMatch(new RegExp(`width: calc\\(${iconColumn}\\)`));
+    expect(rule('\\.row\\.folder')).toMatch(/padding-inline-start: var\(--space-inline-sm\)/);
+    expect(rule('\\.row\\.nested')).toMatch(
+      new RegExp(`padding-inline-start: calc\\(${iconColumn} \\+ var\\(--space-inline-sm\\)\\)`),
+    );
+  });
 });
