@@ -142,6 +142,10 @@
   .unread .dot {
     background: var(--color-unread-indicator);
   }
+  /* A Read card keeps no empty place for the dot: its Feed icon lines up with the title. */
+  .card:not(.unread) .dot {
+    display: none;
+  }
   .feed {
     flex: 1;
     min-width: 0;
