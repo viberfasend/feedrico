@@ -5,6 +5,7 @@
 import { flushSync, mount, unmount } from 'svelte';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import type { ArticleRow, ListQuery, Settings, Sidebar } from '../api';
+import { mediumDate } from '../format';
 
 const dialogOpen = vi.fn(async (_opts: unknown) => null as string | null);
 
@@ -588,8 +589,7 @@ describe('Assistant search trigger (#122)', () => {
     });
     await settle();
     flushSync();
-    const fmt = (t: number) => new Date(t * 1000).toLocaleDateString(undefined, { dateStyle: 'medium' });
-    const label = `${fmt(1_740_787_200)} – ${fmt(1_748_649_599)}`;
+    const label = `${mediumDate(1_740_787_200)} – ${mediumDate(1_748_649_599)}`;
     const chip = buttonByLabel(`Only Articles from ${label}. Remove the date range`);
     expect(chip, 'the date range is visible').not.toBeNull();
     expect(chip!.textContent).toContain(label);
