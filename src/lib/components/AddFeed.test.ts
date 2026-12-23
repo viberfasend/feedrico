@@ -4,6 +4,7 @@
 // went wrong (role="alert") and keeps the dialog open. Adding lands in the chosen Folder.
 import { flushSync, mount, unmount } from 'svelte';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import source from './AddFeed.svelte?raw';
 import type { AddOutcome, ListQuery, Sidebar } from '../api';
 
 const mockApi = {
@@ -142,6 +143,49 @@ describe('Add Feed dialog', () => {
     await settle();
     expect(mockApi.addFeed).toHaveBeenCalledWith('https://example.com/rss.xml', 'https://example.com/rss.xml', null, null);
     expect(app.addFeedOpen).toBe(false);
+  });
+
+  it('moves the focus to the first Feed found, and adds only one', async () => {
+    mockApi.discoverFeed.mockResolvedValue({
+      kind: 'choose',
+      candidates: [
+        { url: 'https://example.com/atom.xml', title: 'Example (Atom)' },
+        { url: 'https://example.com/rss.xml', title: 'Example (RSS)' },
+      ],
+    });
+    await typeAddress('example.com');
+    await submit();
+    const choices = [...document.querySelectorAll<HTMLButtonElement>('.choice')];
+    expect(document.activeElement).toBe(choices[0]);
+    expect(submitButton().disabled, 'the choice is the next step, not Add').toBe(true);
+
+    // Bug (0.7.0): a second pick while the first was being added subscribed to both.
+    choices[0]!.click();
+    choices[1]!.click();
+    await settle();
+    await settle();
+    expect(mockApi.addFeed).toHaveBeenCalledTimes(1);
+  });
+
+  it('ties the error to the address field and clears it when the address changes', async () => {
+    mockApi.discoverFeed.mockRejectedValue({ kind: 'notFound', message: 'No Feed found at example.com' });
+    await typeAddress('example.com');
+    await submit();
+    expect(document.activeElement).toBe(urlInput());
+    expect(urlInput().getAttribute('aria-invalid')).toBe('true');
+    expect(document.getElementById(urlInput().getAttribute('aria-describedby')!)?.textContent).toBe(
+      'No Feed found at example.com',
+    );
+    await typeAddress('example.org');
+    expect(document.querySelector('[role="alert"]')).toBeNull();
+    expect(urlInput().hasAttribute('aria-invalid')).toBe(false);
+  });
+
+  // Bug (0.7.0), only visible with a real layout, so the rules themselves are guarded: many Feeds
+  // pushed Cancel out of the dialog, and every answer moved the address field.
+  it('scrolls the Feeds found and keeps the address field in place', () => {
+    expect(source).toMatch(/:global\(div\.dialog\.add-feed-dialog\) \{\s*inset-block: 10vh auto;/);
+    expect(source).toMatch(/\.choices \{[^}]*overflow-y: auto;/);
   });
 
   it('says what went wrong and stays open when nothing is found', async () => {
