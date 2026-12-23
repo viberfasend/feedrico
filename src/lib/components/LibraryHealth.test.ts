@@ -86,7 +86,7 @@ const button = (name: string) =>
   buttons().find((b) => b.getAttribute('aria-label') === name || b.textContent?.trim() === name);
 const tab = (label: string) =>
   [...document.querySelectorAll<HTMLButtonElement>('.library-health-dialog [role="tab"]')].find((t) =>
-    t.textContent?.startsWith(label),
+    t.textContent?.trim().replace(/\s+/g, ' ').startsWith(label),
   );
 /** The confirmation's own button, whatever it says after "Unsubscribe". */
 const confirmButton = () =>
@@ -131,9 +131,10 @@ afterEach(() => {
 describe('Library Health', () => {
   it('puts stale Feeds, Feeds without Articles and empty Folders in their own tabs', async () => {
     await openDialog();
-    expect(tab('Stale Feeds (1)')).toBeDefined();
-    expect(tab('No Articles (1)')).toBeDefined();
-    expect(tab('Empty Folders (2)')).toBeDefined();
+    expect(tab('Stale Feeds 1')).toBeDefined();
+    expect(tab('No Articles 1')).toBeDefined();
+    expect(tab('Empty Folders 2')).toBeDefined();
+    expect(tab('Duplicates 0')).toBeDefined();
     // The first tab lists only the stale Feed, with when it last published.
     expect(text()).toContain('Old Blog');
     expect(text()).not.toContain('Fresh Feed');
@@ -143,7 +144,7 @@ describe('Library Health', () => {
   // Bug (0.6.0): the stale Feed's newest Article Date was labelled "oldest".
   it('says when a stale Feed last published', async () => {
     await openDialog();
-    expect(text()).toMatch(/last Article \d/);
+    expect(text()).toMatch(/\d last Article/);
     expect(text()).not.toContain('oldest');
   });
 
@@ -197,12 +198,18 @@ describe('Library Health', () => {
       health(4, 'Older Blog', { newestArticleDate: now - 500 * DAY }),
     ]);
     await openDialog();
-    button('Unsubscribe from all 2 stale Feeds…')!.click();
+    button('Unsubscribe from all 2…')!.click();
     await flush();
     expect(text()).toContain('Unsubscribe from 2 Feeds?');
-    button('Unsubscribe')!.click();
+    confirmButton().click();
     await flush();
     expect(mockApi.unsubscribeFeeds).toHaveBeenCalledWith([2, 4]);
+  });
+
+  // One Feed has its own button in its row; "all 1" would only be a second one.
+  it('offers the action on the whole tab from two Feeds on', async () => {
+    await openDialog();
+    expect(buttons().filter((b) => b.textContent?.includes('from all'))).toEqual([]);
   });
 
   it('says the result of Retry as a toast', async () => {
@@ -219,7 +226,7 @@ describe('Library Health', () => {
     select.value = String(2 * 365 * DAY);
     select.dispatchEvent(new Event('change', { bubbles: true }));
     await flush();
-    expect(tab('Stale Feeds (0)')).toBeDefined();
+    expect(tab('Stale Feeds 0')).toBeDefined();
   });
 
   // Bug (0.6.0): an all-clear Library closed the dialog the moment it opened.
@@ -278,7 +285,7 @@ describe('Library Health: duplicate Feeds', () => {
     await flush();
     expect(mockApi.unsubscribeFeeds, 'asks first').not.toHaveBeenCalled();
     expect(text()).toContain('Unsubscribe from the other 2 Feeds?');
-    expect(text()).toMatch(/You keep Obsidian \W*https:\/\/obsidian\.example\/feed/);
+    expect(text()).toMatch(/You keep Obsidian, https:\/\/obsidian\.example\/feed/);
     confirmButton().click();
     await flush();
     expect(mockApi.unsubscribeFeeds).toHaveBeenCalledTimes(1);
@@ -305,7 +312,7 @@ describe('Library Health: duplicate Feeds', () => {
     button('Unsubscribe from the other 2…')!.click();
     await flush();
     expect(text()).toContain('including 3 Starred Articles');
-    expect(text()).toContain("can't be undone");
+    expect(text()).toContain('can’t be undone');
     button('Cancel')!.click();
     await flush();
     button('Unsubscribe from the other one…')!.click();
@@ -326,6 +333,28 @@ describe('Library Health: duplicate Feeds', () => {
     expect(text()).toContain('Same address');
     expect(text()).toContain('Possibly the same');
     expect(text()).toContain('https://ars.example/atom');
+  });
+
+  // An Archivist may have hundreds of groups: only the ones near the viewport are rendered, at
+  // their place, and assistive technology still hears how many there are.
+  it('renders only the groups near the viewport', async () => {
+    const many = Array.from({ length: 200 }, (_, i): DuplicateGroup => ({
+      reason: 'sameUrl',
+      feeds: [health(1000 + i * 2, `Blog ${i}`), health(1001 + i * 2, `Blog ${i}`)],
+    }));
+    await openDuplicates(many);
+    const shown = () => [...document.querySelectorAll<HTMLElement>('.library-health-dialog [role="listitem"]')];
+    expect(shown().length).toBeLessThan(10);
+    expect(shown()[0]!.getAttribute('aria-setsize')).toBe('200');
+    const height = parseFloat(shown()[0]!.style.height);
+    const list = document.querySelector<HTMLElement>('.library-health-dialog [role="list"]')!;
+    list.scrollTop = 100 * height;
+    list.dispatchEvent(new Event('scroll'));
+    await flush();
+    const item = shown().find((i) => i.getAttribute('aria-posinset') === '101')!;
+    expect(item.textContent).toContain('Blog 100');
+    expect(item.style.transform).toBe(`translateY(${100 * height}px)`);
+    expect(shown().length).toBeLessThan(15);
   });
 
   // The choice belongs to the Feed, not to its place in the list.
@@ -350,7 +379,6 @@ describe('Library Health: the frame stays put', () => {
   const frame = () => [
     document.querySelector('.library-health-dialog h2'),
     document.querySelector('.library-health-dialog [role="tablist"]'),
-    document.querySelector('.library-health-dialog select'),
     button('Close'),
   ];
   const list = () => document.querySelector('.library-health-dialog [role="list"]');
@@ -364,10 +392,10 @@ describe('Library Health: the frame stays put', () => {
     await openDialog();
     expect(text()).toContain('Checking the Library…');
     const before = frame();
-    expect(before.every(Boolean), 'title, tabs, threshold and Close are there from the start').toBe(true);
+    expect(before.every(Boolean), 'title, tabs and Close are there from the start').toBe(true);
     finish(feeds());
     await flush();
-    expect(tab('Stale Feeds (1)')).toBeDefined();
+    expect(tab('Stale Feeds 1')).toBeDefined();
     for (const label of ['No Articles', 'Duplicate', 'Empty Folders', 'Stale']) {
       await openTab(label);
       expect(frame(), label).toEqual(before);
@@ -400,9 +428,13 @@ describe('Library Health: the frame stays put', () => {
   });
 
   it('cancels the question with Escape, then closes the dialog with the next one', async () => {
+    mockApi.feedHealth.mockResolvedValueOnce([
+      ...feeds(),
+      health(4, 'Older Blog', { newestArticleDate: now - 500 * DAY }),
+    ]);
     await openDialog();
     // Not a row's icon button: that one has a tooltip, which takes an Escape of its own.
-    button('Unsubscribe from all 1 stale Feed…')!.click();
+    button('Unsubscribe from all 2…')!.click();
     await flush();
     escape();
     await flush();
