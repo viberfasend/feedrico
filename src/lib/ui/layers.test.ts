@@ -78,3 +78,15 @@ describe('Native controls', () => {
     expect(rule(appCss, ":root[data-theme='dark']")).toMatch(/color-scheme:\s*dark;/);
   });
 });
+
+describe('colours of controls', () => {
+  // Menus showed "Delete" and "Unsubscribe" in the amber of a hint; buttons use the danger colour.
+  it.each(['Menu.svelte', 'ContextMenu.svelte'])('%s shows destructive entries in the danger colour', (name) => {
+    expect(rule(component(name), '.menu-item.danger')).toContain('color: var(--color-status-danger-text)');
+  });
+
+  // Checkboxes and radios had the engine's blue. The contrast gate checks border.focus at 3:1.
+  it('native checkboxes and radios follow the theme', () => {
+    expect(rule(appCss, ':root')).toContain('accent-color: var(--color-border-focus)');
+  });
+});

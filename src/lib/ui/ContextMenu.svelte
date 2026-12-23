@@ -98,7 +98,7 @@
     background: var(--color-surface-hover);
   }
   .menu-item.danger {
-    color: var(--color-status-warning-text);
+    color: var(--color-status-danger-text);
   }
   .menu-separator {
     margin: var(--space-inset-xs) 0;

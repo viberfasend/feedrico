@@ -11,6 +11,9 @@
    this, index.html's `light dark` lets a dark OS draw them dark in the light theme. */
 :root {
   color-scheme: light dark;
+  /* Native checkboxes and radios: border.focus is the amber that keeps 3:1 on every surface
+     (WCAG 1.4.11, checked by the token build); accent.default does not in the light theme. */
+  accent-color: var(--color-border-focus);
 }
 :root[data-theme='light'] {
   color-scheme: light;
