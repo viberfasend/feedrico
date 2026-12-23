@@ -1,5 +1,6 @@
 <script lang="ts">
   import { app } from '../state.svelte';
+  import Button from '../ui/Button.svelte';
   import Gossamer from './Gossamer.svelte';
 
   const attention = $derived(app.attention);
@@ -22,10 +23,8 @@
           If it isn't open anywhere else right now, it's safe to continue.
         </p>
         <div class="actions">
-          <button class="primary" onclick={() => app.open(attention.path, false, true)}>
-            Open anyway
-          </button>
-          <button onclick={() => app.showWelcome()}>Choose another Library</button>
+          <Button variant="primary" onclick={() => app.open(attention.path, false, true)}>Open anyway</Button>
+          <Button onclick={() => app.showWelcome()}>Choose another Library</Button>
         </div>
       {:else if status.kind === 'needsUpgrade'}
         <h1 id="attention-title">Upgrade this Library?</h1>
@@ -34,10 +33,10 @@
           anymore. A backup of the database is kept inside the Library.
         </p>
         <div class="actions">
-          <button class="primary" onclick={() => app.open(attention.path, true, attention.takeOverLock)}>
+          <Button variant="primary" onclick={() => app.open(attention.path, true, attention.takeOverLock)}>
             Upgrade and open
-          </button>
-          <button onclick={() => app.showWelcome()}>Not now</button>
+          </Button>
+          <Button onclick={() => app.showWelcome()}>Not now</Button>
         </div>
       {:else if status.kind === 'tooNew'}
         <h1 id="attention-title">This Library needs a newer Feedrico</h1>
@@ -46,12 +45,13 @@
           to {status.supported}). Nothing was changed. Update Feedrico to open it.
         </p>
         <div class="actions">
-          <button onclick={() => app.showWelcome()}>Choose another Library</button>
+          <Button onclick={() => app.showWelcome()}>Choose another Library</Button>
         </div>
       {:else}
         <h1 id="attention-title">This folder isn't a Feedrico Library</h1>
+        <p>Pick the folder that holds your Library. It is usually called <strong>Feedrico Library</strong>.</p>
         <div class="actions">
-          <button onclick={() => app.showWelcome()}>Back</button>
+          <Button onclick={() => app.showWelcome()}>Choose another Library</Button>
         </div>
       {/if}
       <p class="path">{attention.path}</p>
@@ -62,15 +62,18 @@
 <style>
   .attention {
     display: grid;
-    place-items: center;
+    justify-items: center;
     height: 100%;
+    overflow-y: auto;
     padding: var(--space-inset-2xl);
   }
   .card {
     display: grid;
     justify-items: center;
     gap: var(--space-stack-md);
-    max-width: 32rem;
+    grid-template-columns: minmax(0, 1fr);
+    inline-size: min(32rem, 100%);
+    margin-block: auto;
     text-align: center;
   }
   h1 {
@@ -87,23 +90,12 @@
   }
   .actions {
     display: flex;
+    flex-wrap: wrap;
+    justify-content: center;
     gap: var(--space-inline-sm);
   }
-  button {
-    height: var(--control-height);
-    padding-inline: var(--space-inset-lg);
-    border: 1px solid var(--color-border-default);
-    border-radius: var(--radius-control);
-    background: var(--color-surface-raised);
-    cursor: pointer;
-  }
-  .primary {
-    border-color: transparent;
-    background: var(--color-accent-default);
-    color: var(--color-text-on-accent);
-    font-weight: var(--font-weight-strong);
-  }
   .path {
+    overflow-wrap: anywhere;
     font-family: var(--font-family-mono);
     font-size: var(--font-size-caption);
   }
