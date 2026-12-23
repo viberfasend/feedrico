@@ -3,6 +3,33 @@
 All notable changes to Feedrico are listed here. The format follows
 [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
+## [0.8.0] - 2026-12-23
+
+### Added
+
+- Redesign the Library Health dialog (#191)
+
+### Fixed
+
+- Stop the Library Health dialog from jumping (#184)
+- Make every recent Library reachable on the welcome screen (#192)
+- Stop cutting Article titles and excerpts mid-line (#187)
+- Update Tauri to 2.13 (#189)
+- Theme destructive menu entries, checkboxes and radios (#193)
+- Keep the command palette in place while typing (#183)
+- Show hover and separators in dark dialogs and menus (#173)
+- Keep one Feed when cleaning up duplicates (#175)
+- Keep global shortcuts away from buttons and open dialogs (#182)
+- Update serde_json, url and cookie for security fixes (#179)
+- Show the whole reading preview and Library path in Settings (#190)
+- Update ammonia to 4.2.7 (#180)
+- Format numbers in the UI language, not the OS locale (#174)
+- Keep Follow and Dismiss in view in Suggest Feeds (#176)
+- Give every toast its own width and room for long messages (#195)
+- Make the Broken Feeds confirmation calm and clearly a danger (#185)
+- Keep Cancel and the address in place in Add Feed (#186)
+- Always show the target Folder in Suggest Folders (#181)
+
 ## [0.7.0] - 2026-12-22
 
 ### Added
