@@ -58,7 +58,7 @@ describe('Layout components', () => {
   // third line under its "…". The excerpt now yields to the title and shows whole lines only.
   describe('text ends at a whole line', () => {
     const rule = (source: string, selector: string) =>
-      new RegExp(`\\n {2}${selector.replace(/[.()]/g, '\\$&')} \\{([^}]*)\\}`).exec(source)?.[1] ?? '';
+      new RegExp(`\\n {2}${selector.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')} \\{([^}]*)\\}`).exec(source)?.[1] ?? '';
 
     it.each(['./ListLayout.svelte', './CardsLayout.svelte'])('%s sizes the excerpt by the lines that fit', (file) => {
       const source = String(sources[file]);
