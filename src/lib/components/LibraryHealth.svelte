@@ -8,10 +8,13 @@
   // - Empty Folders: Folders without Feeds. Removing them never touches a Feed and can be undone.
   // Feed actions (Open website, Retry, Unsubscribe) work on Feeds only. Listing makes no requests.
   // Feed rows are virtualized: an Archivist may have hundreds of stale Feeds.
+  // The frame never moves: title, tabs and footer keep their place while loading, on every tab,
+  // while confirming and after a reload. Only the panel's list scrolls.
   import { app } from '../state.svelte';
   import { tokens } from '../tokens/runtime.svelte';
   import { shortDate } from '../format';
   import { DEFAULT_STALE_SECONDS, classifyStaleness, type DuplicateGroup, type EmptyFolder, type FeedHealth } from '../api';
+  import { tick } from 'svelte';
   import { SvelteSet } from 'svelte/reactivity';
   import ActionButton from '../ui/ActionButton.svelte';
   import Button from '../ui/Button.svelte';
@@ -34,6 +37,7 @@
   let duplicateGroups = $state<DuplicateGroup[]>([]);
   let emptyFolders = $state<EmptyFolder[]>([]);
   let loaded = $state(false);
+  let failed = $state(false);
   let threshold = $state(DEFAULT_STALE_SECONDS);
   let tab = $state<Tab>('stale');
 
@@ -45,6 +49,7 @@
   const tidy = $derived(loaded && staleFeeds.length === 0 && zeroFeeds.length === 0 && duplicateGroups.length === 0 && emptyFolders.length === 0);
 
   async function load() {
+    failed = false;
     try {
       [feedHealth, duplicateGroups, emptyFolders] = await Promise.all([
         app.feedHealth(),
@@ -52,13 +57,14 @@
         app.emptyFolders(),
       ]);
     } catch (e) {
+      failed = true;
       app.notify(`Couldn’t check the Library: ${e instanceof Error ? e.message : String((e as { message?: string })?.message ?? e)}`);
     }
-    if (!loaded) {
+    if (!loaded && !failed && tab === 'stale') {
       // Open on the first kind that has something to show.
       tab = staleFeeds.length ? 'stale' : zeroFeeds.length ? 'zero' : duplicateGroups.length ? 'duplicates' : emptyFolders.length ? 'folders' : 'stale';
     }
-    loaded = true;
+    loaded = !failed;
   }
   void load();
 
@@ -75,6 +81,8 @@
   const feedsLabel = (n: number) => (n === 1 ? '1 Feed' : `${n} Feeds`);
   const articlesLabel = (n: number) => (n === 1 ? '1 Article' : `${n} Articles`);
   const nameOf = (feeds: FeedHealth[]) => (feeds.length === 1 ? feeds[0]!.title : feedsLabel(feeds.length));
+  /** Counts appear once they are known; the tabs keep their width either way. */
+  const count = (n: number) => (loaded ? ` (${n})` : '');
   const foldersLabel = (n: number) => (n === 1 ? '1 empty Folder' : `${n} empty Folders`);
   const lastArticle = (f: FeedHealth) => (f.newestArticleDate ? `last Article ${shortDate(f.newestArticleDate)}` : 'no Articles yet');
   const lastWorked = (at: number | null) => (at ? `fetched fine ${shortDate(at)}` : 'never fetched fine');
@@ -102,14 +110,47 @@
     await load();
   }
 
-  async function unsubscribe() {
-    const target = confirm;
+  /** The button that asked, so focus can go back to it. */
+  let askedBy: HTMLElement | null = null;
+  let panel = $state<HTMLDivElement>();
+
+  function ask(event: MouseEvent, feeds: FeedHealth[], keep?: FeedHealth) {
+    askedBy = event.currentTarget as HTMLElement | null;
+    confirm = { feeds, keep };
+  }
+
+  async function closeConfirm() {
     confirm = null;
-    if (!target) return;
-    if (await app.unsubscribeFeeds(target.feeds.map((f) => f.id))) {
-      app.notify(`Unsubscribed from ${nameOf(target.feeds)}${target.keep ? `, kept ${target.keep.title}` : ''}`);
+    await tick(); // the list is inert until then
+    if (askedBy?.isConnected) askedBy.focus();
+    else panel?.focus();
+    askedBy = null;
+  }
+
+  // The question stays up until the list is reloaded: going back to the old list first would make
+  // the rows jump twice.
+  async function unsubscribe() {
+    if (!confirm || removing) return;
+    const { feeds, keep } = confirm;
+    removing = true;
+    if (await app.unsubscribeFeeds(feeds.map((f) => f.id))) {
+      app.notify(`Unsubscribed from ${nameOf(feeds)}${keep ? `, kept ${keep.title}` : ''}`);
       await load();
     }
+    removing = false;
+    await closeConfirm();
+  }
+
+  // Another tab is another question.
+  $effect(() => {
+    void tab;
+    confirm = null;
+  });
+
+  function onEscapeKeydown(event: KeyboardEvent) {
+    if (!confirm) return;
+    event.preventDefault(); // cancels the question, not the dialog
+    if (!removing) void closeConfirm();
   }
 
   async function removeFolders() {
@@ -183,7 +224,7 @@
               ariaLabel={`Unsubscribe from ${feed.title}`}
               labelMode="never"
               variant="danger"
-              onclick={() => (confirm = { feeds: [feed] })}
+              onclick={(e) => ask(e, [feed])}
             />
           </div>
         </div>
@@ -209,184 +250,207 @@
       This can't be undone. Folders stay as they are.
     </p>
     <div class="actions">
-      <Button onclick={() => (confirm = null)}>Cancel</Button>
-      <Button variant="danger" onclick={() => void unsubscribe()}>Unsubscribe</Button>
+      <Button onclick={() => void closeConfirm()}>Cancel</Button>
+      <Button variant="danger" onclick={() => void unsubscribe()}>{removing ? 'Unsubscribing…' : 'Unsubscribe'}</Button>
     </div>
   </div>
 {/snippet}
 
-<Dialog bind:open={app.libraryHealthOpen} title="Library Health" class="library-health-dialog">
-  {#if !loaded}
-    <p class="intro">Checking the Library…</p>
-  {:else if tidy}
+<Dialog bind:open={app.libraryHealthOpen} {onEscapeKeydown} title="Library Health" class="library-health-dialog">
+  <div class="head">
     <p class="intro">
-      Nothing to tidy up: every Feed published within {thresholdLabel}, every Feed has Articles, no
-      duplicate Feeds, and every Folder has Feeds.
+      {tidy
+        ? 'Nothing to tidy up. Your Library is in good shape.'
+        : 'Quiet, empty and duplicate Feeds, and Folders with nothing in them. Nothing changes until you act.'}
     </p>
-  {:else}
-    <div class="head">
-      <p class="intro">Quiet, empty and duplicate Feeds, and Folders with nothing in them. Nothing changes until you act.</p>
-      <label class="threshold">
-        <span>Stale after</span>
-        <Select
-          label="Stale after"
-          value={String(threshold)}
-          options={thresholds}
-          onchange={(v) => (threshold = Number(v))}
-        />
-      </label>
-    </div>
+    <label class="threshold">
+      <span>Stale after</span>
+      <Select
+        label="Stale after"
+        value={String(threshold)}
+        options={thresholds}
+        onchange={(v) => (threshold = Number(v))}
+      />
+    </label>
+  </div>
 
-    <Tabs
-      bind:value={tab}
-      class="health-tabs"
-      tabs={[
-        { value: 'stale', label: `Stale Feeds (${staleFeeds.length})` },
-        { value: 'zero', label: `No Articles (${zeroFeeds.length})` },
-        { value: 'duplicates', label: `Duplicate Feeds (${duplicateCount})` },
-        { value: 'folders', label: `Empty Folders (${emptyFolders.length})` },
-      ]}
-    >
-      {#snippet children(value: string)}
-        <!-- Only the open tab renders: its list owns the shared scroll position. -->
-        {#if value !== tab}
-          <!-- hidden tab -->
-        {:else if confirm}
-          {@render confirmUnsubscribe(confirm)}
-        {:else if value === 'stale'}
-          <p class="hint">No new Article for more than {thresholdLabel}. They still fetch; they just went quiet.</p>
-          {#if staleFeeds.length}
-            {@render feedList(staleFeeds, 'Stale Feeds')}
-            <div class="actions">
-              <Button
-                variant="danger"
-                onclick={() => (confirm = { feeds: staleFeeds })}
-              >
-                Unsubscribe from all {staleFeeds.length === 1 ? '1 stale Feed' : `${staleFeeds.length} stale Feeds`}…
-              </Button>
-            </div>
-          {:else}
-            <p class="none">No stale Feeds.</p>
+  <Tabs
+    bind:value={tab}
+    class="health-tabs"
+    tabs={[
+      { value: 'stale', label: `Stale Feeds${count(staleFeeds.length)}` },
+      { value: 'zero', label: `No Articles${count(zeroFeeds.length)}` },
+      { value: 'duplicates', label: `Duplicate Feeds${count(duplicateCount)}` },
+      { value: 'folders', label: `Empty Folders${count(emptyFolders.length)}` },
+    ]}
+  >
+    {#snippet children(value: string)}
+      <!-- Only the open tab renders: its list owns the shared scroll position. -->
+      {#if value === tab}
+        <div class="panel" tabindex="-1" bind:this={panel}>
+          <div class="panel-content" inert={confirm !== null}>
+            {#if failed}
+              <p class="hint">Couldn’t check the Library.</p>
+              <div><Button onclick={() => void load()}>Try again</Button></div>
+            {:else if !loaded}
+              <p class="hint">Checking the Library…</p>
+            {:else if value === 'stale'}
+              <p class="hint">No new Article for more than {thresholdLabel}.</p>
+              {#if staleFeeds.length}
+                {@render feedList(staleFeeds, 'Stale Feeds')}
+              {:else}
+                <p class="none">No stale Feeds.</p>
+              {/if}
+            {:else if value === 'zero'}
+              <p class="hint">These Feeds never delivered an Article. Retry one to see whether it works now.</p>
+              {#if zeroFeeds.length}
+                {@render feedList(zeroFeeds, 'Feeds without Articles')}
+              {:else}
+                <p class="none">Every Feed has Articles.</p>
+              {/if}
+            {:else if value === 'duplicates'}
+              <p class="hint">
+                Choose which Feed of each group to keep. Preselected: one that works, then the one with
+                the most Articles.
+              </p>
+              {#if duplicateGroups.length}
+                <div class="duplicate-groups">
+                  {#each duplicateGroups as group (Math.min(...group.feeds.map((f) => f.id)))}
+                    {@const kept = keptOf(group)}
+                    {@const others = group.feeds.filter((f) => f.id !== kept.id)}
+                    <fieldset class="duplicate-group">
+                      <legend class="sr-only">Feed to keep: {kept.title}</legend>
+                      <div class="group-header">
+                        <strong>{group.reason === 'sameUrl' ? 'Same address' : 'Possibly the same'}</strong>
+                        <span class="group-reason">
+                          {group.reason === 'sameUrl'
+                            ? 'apart from http, www or a final slash'
+                            : 'same title and website; compare the addresses'}
+                        </span>
+                      </div>
+                      <ul class="duplicate-feeds">
+                        {#each group.feeds as feed (feed.id)}
+                          <li class="duplicate-feed-row">
+                            <label class="choice">
+                              <input
+                                type="radio"
+                                name="keep-{group.feeds[0]!.id}"
+                                checked={feed.id === kept.id}
+                                onchange={() => keep(group, feed)}
+                              />
+                              <span class="sr-only">Keep</span>
+                              <FeedIcon feedId={feed.id} title={feed.title} favicon={feed.favicon} />
+                              <span class="text">
+                                <span class="title" title={feed.title}>{feed.title}</span>
+                                <span class="meta" title={feed.url}>{feed.url}</span>
+                                <span class="meta" title={feed.lastError ?? ''}>
+                                  {#if feed.folderName}{feed.folderName} ·{/if}
+                                  {articlesLabel(feed.articleCount)}
+                                  {#if feed.starredCount}· {feed.starredCount} Starred{/if}
+                                  {#if feed.isBroken}· <span class="error">fails: {feed.lastError}</span>{/if}
+                                </span>
+                              </span>
+                            </label>
+                            <!-- In a group of two, the group's button says the same. -->
+                            {#if others.length > 1 && feed.id !== kept.id}
+                              <ActionButton
+                                icon="close"
+                                label="Unsubscribe…"
+                                ariaLabel={`Unsubscribe from ${feed.title}`}
+                                labelMode="never"
+                                variant="danger"
+                                onclick={(e) => ask(e, [feed])}
+                              />
+                            {/if}
+                          </li>
+                        {/each}
+                      </ul>
+                      <div class="actions">
+                        <Button variant="danger" onclick={(e) => ask(e, others, kept)}>
+                          Unsubscribe from the other {others.length === 1 ? 'one' : others.length}…
+                        </Button>
+                      </div>
+                    </fieldset>
+                  {/each}
+                </div>
+              {:else}
+                <p class="none">No duplicate Feeds found.</p>
+              {/if}
+            {:else}
+              <p class="hint">Folders without Feeds. Removing them never touches a Feed, and you can undo it.</p>
+              {#if emptyFolders.length}
+                <ul class="folders" aria-label="Empty Folders">
+                  {#each emptyFolders as folder (folder.id)}
+                    <li>{folder.name}</li>
+                  {/each}
+                </ul>
+              {:else}
+                <p class="none">No empty Folders.</p>
+              {/if}
+            {/if}
+          </div>
+          {#if confirm}
+            {@render confirmUnsubscribe(confirm)}
           {/if}
-        {:else if value === 'zero'}
-          <p class="hint">These Feeds never delivered an Article. Retry one to see whether it works now.</p>
-          {#if zeroFeeds.length}
-            {@render feedList(zeroFeeds, 'Feeds without Articles')}
-            <div class="actions">
-              <Button
-                variant="danger"
-                onclick={() => (confirm = { feeds: zeroFeeds })}
-              >
-                Unsubscribe from all {feedsLabel(zeroFeeds.length)} without Articles…
-              </Button>
-            </div>
-          {:else}
-            <p class="none">Every Feed has Articles.</p>
-          {/if}
-        {:else if value === 'duplicates'}
-          <p class="hint">
-            Choose which Feed of each group to keep. Preselected: one that works, then the one with the
-            most Articles.
-          </p>
-          {#if duplicateGroups.length}
-            <div class="duplicate-groups">
-              {#each duplicateGroups as group (Math.min(...group.feeds.map((f) => f.id)))}
-                {@const kept = keptOf(group)}
-                {@const others = group.feeds.filter((f) => f.id !== kept.id)}
-                <fieldset class="duplicate-group">
-                  <legend class="sr-only">Feed to keep: {kept.title}</legend>
-                  <div class="group-header">
-                    <strong>{group.reason === 'sameUrl' ? 'Same address' : 'Possibly the same'}</strong>
-                    <span class="group-reason">
-                      {group.reason === 'sameUrl'
-                        ? 'apart from http, www or a final slash'
-                        : 'same title and website; compare the addresses'}
-                    </span>
-                  </div>
-                  <ul class="duplicate-feeds">
-                    {#each group.feeds as feed (feed.id)}
-                      <li class="duplicate-feed-row">
-                        <label class="choice">
-                          <input
-                            type="radio"
-                            name="keep-{group.feeds[0]!.id}"
-                            checked={feed.id === kept.id}
-                            onchange={() => keep(group, feed)}
-                          />
-                          <span class="sr-only">Keep</span>
-                          <FeedIcon feedId={feed.id} title={feed.title} favicon={feed.favicon} />
-                          <span class="text">
-                            <span class="title" title={feed.title}>{feed.title}</span>
-                            <span class="meta" title={feed.url}>{feed.url}</span>
-                            <span class="meta" title={feed.lastError ?? ''}>
-                              {#if feed.folderName}{feed.folderName} ·{/if}
-                              {articlesLabel(feed.articleCount)}
-                              {#if feed.starredCount}· {feed.starredCount} Starred{/if}
-                              {#if feed.isBroken}· <span class="error">fails: {feed.lastError}</span>{/if}
-                            </span>
-                          </span>
-                        </label>
-                        <!-- In a group of two, the group's button says the same. -->
-                        {#if others.length > 1 && feed.id !== kept.id}
-                          <ActionButton
-                            icon="close"
-                            label="Unsubscribe…"
-                            ariaLabel={`Unsubscribe from ${feed.title}`}
-                            labelMode="never"
-                            variant="danger"
-                            onclick={() => (confirm = { feeds: [feed] })}
-                          />
-                        {/if}
-                      </li>
-                    {/each}
-                  </ul>
-                  <div class="actions">
-                    <Button variant="danger" onclick={() => (confirm = { feeds: others, keep: kept })}>
-                      Unsubscribe from the other {others.length === 1 ? 'one' : others.length}…
-                    </Button>
-                  </div>
-                </fieldset>
-              {/each}
-            </div>
-          {:else}
-            <p class="none">No duplicate Feeds found.</p>
-          {/if}
-        {:else}
-          <p class="hint">Folders without Feeds. Removing them never touches a Feed, and you can undo it.</p>
-          {#if emptyFolders.length}
-            <ul class="folders" aria-label="Empty Folders">
-              {#each emptyFolders as folder (folder.id)}
-                <li>{folder.name}</li>
-              {/each}
-            </ul>
-            <div class="actions">
-              <Button variant="primary" disabled={removing} onclick={() => void removeFolders()}>
-                Remove {foldersLabel(emptyFolders.length)}
-              </Button>
-            </div>
-          {:else}
-            <p class="none">No empty Folders.</p>
-          {/if}
-        {/if}
-      {/snippet}
-    </Tabs>
-  {/if}
+        </div>
+      {/if}
+    {/snippet}
+  </Tabs>
 
-  <div class="actions footer">
-    <Button onclick={() => (app.libraryHealthOpen = false)}>Close</Button>
+  <!-- One row, always there: what the open tab can do to all of its list, and Close. -->
+  <div class="footer">
+    {#if loaded && tab === 'stale' && staleFeeds.length}
+      <Button variant="danger" disabled={confirm !== null} onclick={(e) => ask(e, staleFeeds)}>
+        Unsubscribe from all {staleFeeds.length === 1 ? '1 stale Feed' : `${staleFeeds.length} stale Feeds`}…
+      </Button>
+    {:else if loaded && tab === 'zero' && zeroFeeds.length}
+      <Button variant="danger" disabled={confirm !== null} onclick={(e) => ask(e, zeroFeeds)}>
+        Unsubscribe from all {feedsLabel(zeroFeeds.length)} without Articles…
+      </Button>
+    {:else if loaded && tab === 'folders' && emptyFolders.length}
+      <Button variant="primary" disabled={removing} onclick={() => void removeFolders()}>
+        Remove {foldersLabel(emptyFolders.length)}
+      </Button>
+    {/if}
+    <span class="close"><Button onclick={() => (app.libraryHealthOpen = false)}>Close</Button></span>
   </div>
 </Dialog>
 
 <style>
-  :global(.library-health-dialog) {
-    width: min(var(--dialog-wide-width), calc(100vw - 2rem)) !important;
+  /* A fixed frame: only the lists inside the panel scroll. */
+  :global(div.dialog.library-health-dialog) {
+    display: flex;
+    flex-direction: column;
+    width: min(var(--dialog-wide-width), calc(100vw - 2rem));
+    height: min(var(--library-health-height), calc(100vh - 2rem));
+    overflow: hidden;
+  }
+  :global(.library-health-dialog .health-tabs) {
+    flex: 1;
+    min-height: 0;
+    grid-template-rows: auto minmax(0, 1fr);
+  }
+  :global(.library-health-dialog .tabs-content) {
+    min-height: 0;
+  }
+  .panel {
+    position: relative;
+    height: 100%;
+    outline: none;
+  }
+  .panel-content {
+    display: flex;
+    flex-direction: column;
+    height: 100%;
+  }
+  /* Behind the question: out of reach, and visibly so. */
+  .panel-content[inert] {
+    opacity: 0.4;
   }
   .head {
-    display: flex;
-    flex-wrap: wrap;
-    align-items: center;
-    justify-content: space-between;
-    gap: var(--space-inline-md);
+    display: grid;
+    justify-items: start;
+    gap: var(--space-stack-sm);
     margin: 0 0 var(--space-stack-md);
   }
   .intro {
@@ -409,11 +473,17 @@
     color: var(--color-text-muted);
     font-size: var(--font-size-small);
   }
+  /* The scrollbar's room is always reserved, so rows don't change width with the list's length. */
+  .list,
+  .duplicate-groups,
+  .folders {
+    flex: 1;
+    min-height: 0;
+    overflow-y: scroll;
+    overscroll-behavior-y: none;
+  }
   .list {
     position: relative;
-    max-height: var(--broken-feeds-list-max-height);
-    overflow-y: auto;
-    overscroll-behavior-y: none;
     border-block: 1px solid var(--color-border-subtle);
   }
   .spacer {
@@ -456,10 +526,8 @@
     display: flex;
     gap: var(--space-inline-xs);
   }
-  .duplicate-groups {
-    display: flex;
-    flex-direction: column;
-    gap: var(--space-stack-md);
+  .duplicate-group + .duplicate-group {
+    margin-block-start: var(--space-stack-md);
   }
   .duplicate-group {
     min-inline-size: 0;
@@ -515,8 +583,6 @@
     list-style: none;
     margin: 0;
     padding: 0;
-    max-height: var(--broken-feeds-list-max-height);
-    overflow-y: auto;
     border-block: 1px solid var(--color-border-subtle);
   }
   .folders li {
@@ -525,6 +591,18 @@
   }
   .folders li:last-child {
     border-block-end: none;
+  }
+  /* Over the list, not instead of it: nothing moves, and the list keeps its scroll position. */
+  .confirm {
+    position: absolute;
+    inset-inline: 0;
+    inset-block-end: 0;
+    max-height: 100%;
+    overflow-y: auto;
+    padding: var(--space-inset-lg);
+    border: 1px solid var(--color-border-default);
+    border-radius: var(--radius-control);
+    background: var(--color-surface-sunken);
   }
   .confirm p {
     margin: 0 0 var(--space-stack-md);
@@ -537,7 +615,14 @@
     margin-block-start: var(--space-stack-md);
   }
   .footer {
+    display: flex;
+    align-items: center;
+    gap: var(--space-inline-sm);
+    margin-block-start: var(--space-stack-md);
     border-block-start: 1px solid var(--color-border-subtle);
     padding-block-start: var(--space-stack-md);
+  }
+  .close {
+    margin-inline-start: auto;
   }
 </style>

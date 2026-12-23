@@ -341,3 +341,116 @@ describe('Library Health: duplicate Feeds', () => {
     expect(radio(22).checked).toBe(true);
   });
 });
+
+// Bug (0.7.0): the dialog was as tall as its content and centred, so its title, tabs and buttons
+// jumped on every tab, threshold, confirmation and reload. happy-dom has no layout; what can be
+// pinned here is that the frame's parts are always there, and that the question and the reload
+// don't replace the list.
+describe('Library Health: the frame stays put', () => {
+  const frame = () => [
+    document.querySelector('.library-health-dialog h2'),
+    document.querySelector('.library-health-dialog [role="tablist"]'),
+    document.querySelector('.library-health-dialog select'),
+    button('Close'),
+  ];
+  const list = () => document.querySelector('.library-health-dialog [role="list"]');
+  const question = () => document.querySelector('.library-health-dialog [aria-label="Confirm unsubscribe"]');
+  const escape = () =>
+    document.activeElement!.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true, cancelable: true }));
+
+  it('shows the whole frame while loading and never replaces it', async () => {
+    let finish!: (value: FeedHealth[]) => void;
+    mockApi.feedHealth.mockReturnValueOnce(new Promise((resolve) => (finish = resolve)));
+    await openDialog();
+    expect(text()).toContain('Checking the Library…');
+    const before = frame();
+    expect(before.every(Boolean), 'title, tabs, threshold and Close are there from the start').toBe(true);
+    finish(feeds());
+    await flush();
+    expect(tab('Stale Feeds (1)')).toBeDefined();
+    for (const label of ['No Articles', 'Duplicate', 'Empty Folders', 'Stale']) {
+      await openTab(label);
+      expect(frame(), label).toEqual(before);
+    }
+    button('Unsubscribe from Old Blog')!.click();
+    await flush();
+    expect(frame(), 'while confirming').toEqual(before);
+  });
+
+  it('shows the same frame when there is nothing to tidy', async () => {
+    mockApi.feedHealth.mockResolvedValueOnce([health(1, 'Fresh Feed')]);
+    mockApi.emptyFolders.mockResolvedValueOnce([]);
+    await openDialog();
+    expect(frame().every(Boolean)).toBe(true);
+  });
+
+  it('asks over the list, which stays but is out of reach', async () => {
+    await openDialog();
+    const before = list();
+    button('Unsubscribe from Old Blog')!.click();
+    await flush();
+    expect(list()).toBe(before);
+    expect(list()!.closest('[inert]')).not.toBeNull();
+    expect(document.activeElement).toBe(button('Cancel'));
+    button('Cancel')!.click();
+    await flush();
+    expect(list()).toBe(before);
+    expect(list()!.closest('[inert]')).toBeNull();
+    expect(document.activeElement, 'focus goes back to what asked').toBe(button('Unsubscribe from Old Blog'));
+  });
+
+  it('cancels the question with Escape, then closes the dialog with the next one', async () => {
+    await openDialog();
+    // Not a row's icon button: that one has a tooltip, which takes an Escape of its own.
+    button('Unsubscribe from all 1 stale Feed…')!.click();
+    await flush();
+    escape();
+    await flush();
+    expect(question()).toBeNull();
+    expect(dialog(), 'the dialog stays open').not.toBeNull();
+    escape();
+    await flush();
+    expect(app.libraryHealthOpen).toBe(false);
+  });
+
+  it('drops the question when another tab opens', async () => {
+    await openDialog();
+    button('Unsubscribe from Old Blog')!.click();
+    await flush();
+    await openTab('No Articles');
+    expect(question()).toBeNull();
+    await openTab('Stale');
+    expect(question()).toBeNull();
+  });
+
+  // Going back to the old list before the new one is there made the rows jump twice.
+  it('keeps the question up until the list is reloaded', async () => {
+    await openDialog();
+    button('Unsubscribe from Old Blog')!.click();
+    await flush();
+    let finish!: (value: FeedHealth[]) => void;
+    mockApi.feedHealth.mockReturnValueOnce(new Promise((resolve) => (finish = resolve)));
+    confirmButton().click();
+    await flush();
+    expect(mockApi.unsubscribeFeeds).toHaveBeenCalledTimes(1);
+    expect(question()).not.toBeNull();
+    confirmButton().click(); // a second click must not unsubscribe again
+    finish(feeds().filter((f) => f.id !== 2));
+    await flush();
+    expect(question()).toBeNull();
+    expect(text()).not.toContain('Old Blog');
+    expect(mockApi.unsubscribeFeeds).toHaveBeenCalledTimes(1);
+    expect(dialog()!.contains(document.activeElement), 'focus stays in the dialog').toBe(true);
+  });
+
+  // Bug (0.7.0): when the check failed, the dialog said there was nothing to tidy up.
+  it('offers to try again when the check fails', async () => {
+    mockApi.feedHealth.mockRejectedValueOnce({ message: 'disk gone' });
+    await openDialog();
+    expect(text()).toContain('Couldn’t check the Library');
+    expect(text()).not.toContain('Nothing to tidy up');
+    button('Try again')!.click();
+    await flush();
+    expect(text()).toContain('Old Blog');
+  });
+});
