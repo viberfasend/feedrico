@@ -62,7 +62,9 @@ export type AssistantAction =
     }
   | { kind: 'searchQuery'; question: string }
   | { kind: 'briefing'; query: ListQuery }
-  | { kind: 'picks'; query: ListQuery };
+  | { kind: 'picks'; query: ListQuery }
+  /** Websites like these Feeds (all Feeds when empty), each verified to offer a Feed (#152). */
+  | { kind: 'feedSuggestions'; feedIds: number[] };
 
 /** One proposed move from a 'folderSuggestions' run: the run's structured output. */
 export interface FolderSuggestion {

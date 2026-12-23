@@ -7,12 +7,15 @@
     value,
     options,
     label,
+    id,
     onchange,
   }: {
     value: string;
     options: { value: string; label: string }[];
     /** Accessible name. */
     label: string;
+    /** For a visible <label for>. */
+    id?: string;
     onchange: (value: string) => void;
   } = $props();
 </script>
@@ -20,6 +23,7 @@
 <span class="select-box">
   <select
     class="select"
+    {id}
     {value}
     aria-label={label}
     onchange={(e) => onchange((e.currentTarget as HTMLSelectElement).value)}

@@ -12,7 +12,7 @@ use std::time::Instant;
 
 use feedrico_core::assistant::{self, AssistantError};
 use feedrico_core::feeds::ImportSummary;
-use feedrico_core::health::{EmptyFolder, FeedHealth};
+use feedrico_core::health::{DuplicateGroup, EmptyFolder, FeedHealth};
 use feedrico_core::{AddOutcome, Discovery, FetchResult, Suggestion};
 use feedrico_core::{
     ArticleDetail, ArticleRow, Fetcher, Layout, Layouts, Library, ListQuery, OpenOptions, Settings,
@@ -445,6 +445,11 @@ fn sidebar(today_since: i64, state: State<'_, AppState>) -> CommandResult<Sideba
 #[tauri::command]
 fn feed_health(state: State<'_, AppState>) -> CommandResult<Vec<FeedHealth>> {
     with_library(&state, |l| l.feed_health())
+}
+
+#[tauri::command]
+fn duplicate_feeds(state: State<'_, AppState>) -> CommandResult<Vec<DuplicateGroup>> {
+    with_library(&state, |l| l.duplicate_feeds())
 }
 
 #[tauri::command]
@@ -1066,6 +1071,13 @@ enum AssistantAction {
     Picks {
         query: ListQuery,
     },
+    /// Websites like the followed Feeds `feed_ids` (all Feeds when empty), each verified with
+    /// autodiscovery (#152). Only Feed titles and site domains go to the Assistant.
+    #[serde(rename_all = "camelCase")]
+    FeedSuggestions {
+        #[serde(default)]
+        feed_ids: Vec<i64>,
+    },
 }
 
 impl AssistantAction {
@@ -1080,6 +1092,7 @@ impl AssistantAction {
                 Some(*article_id)
             }
             AssistantAction::FolderSuggestions { .. }
+            | AssistantAction::FeedSuggestions { .. }
             | AssistantAction::SearchQuery { .. }
             | AssistantAction::Briefing { .. }
             | AssistantAction::Picks { .. } => None,
@@ -1251,6 +1264,7 @@ fn build_task(
         }
         (
             AssistantAction::FolderSuggestions { .. }
+            | AssistantAction::FeedSuggestions { .. }
             | AssistantAction::SearchQuery { .. }
             | AssistantAction::Briefing { .. }
             | AssistantAction::Picks { .. },
@@ -1409,6 +1423,32 @@ async fn assistant_run(
         return Ok(AssistantResult {
             text: String::new(),
             structured: Some(serde_json::json!({ "moves": moves })),
+            article: None,
+            html: None,
+        });
+    }
+
+    // Feed suggestions (#152): Feed titles and site domains go out; the proposed sites are
+    // checked here (public hosts, not followed) and then verified with autodiscovery, so only
+    // real Feeds reach the UI.
+    if let AssistantAction::FeedSuggestions { feed_ids } = &action {
+        let input = with_library(&state, |l| l.assistant_suggestion_input(feed_ids))?;
+        let mut task = assistant::feed_suggestions::task(&input.feeds);
+        if model.is_some() {
+            task.model = model;
+        }
+        let (text, structured) = run_task(&app, &state, &assistant, &task, run_id).await?;
+        let sites =
+            assistant::feed_suggestions::parse(structured.as_ref(), &text, &input.followed_hosts)?;
+        let (feeds, dropped) =
+            feedrico_core::suggest::verify_sites(&state.fetcher, &sites, &input.known_urls).await;
+        return Ok(AssistantResult {
+            text: String::new(),
+            structured: Some(serde_json::json!({
+                "suggestions": feeds,
+                "checked": sites.len(),
+                "dropped": dropped,
+            })),
             article: None,
             html: None,
         });
@@ -1665,6 +1705,7 @@ pub fn run() {
             retry_feed,
             sidebar,
             feed_health,
+            duplicate_feeds,
             empty_folders,
             remove_empty_folders,
             restore_folders,
@@ -2249,6 +2290,24 @@ mod tests {
         assert_eq!(found.kind, assistant::AssistantKind::ClaudeCode);
         assert_eq!(found.path, std::path::PathBuf::from("/usr/bin/claude"));
         assert_eq!(model.as_deref(), Some("haiku"));
+    }
+
+    #[test]
+    fn feed_suggestions_action_deserializes_with_optional_feed_ids() {
+        let a: AssistantAction = serde_json::from_value(serde_json::json!({
+            "kind": "feedSuggestions", "feedIds": [3, 4]
+        }))
+        .unwrap();
+        let AssistantAction::FeedSuggestions { feed_ids } = a else {
+            panic!("expected FeedSuggestions")
+        };
+        assert_eq!(feed_ids, vec![3, 4]);
+        let all: AssistantAction =
+            serde_json::from_value(serde_json::json!({ "kind": "feedSuggestions" })).unwrap();
+        assert!(
+            matches!(&all, AssistantAction::FeedSuggestions { feed_ids } if feed_ids.is_empty())
+        );
+        assert_eq!(all.article_id(), None, "works on Feeds, not an Article");
     }
 
     #[test]

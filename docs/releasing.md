@@ -1,8 +1,9 @@
 # Releasing Feedrico
 
-A release is a `vX.Y.Z` tag. Pushing it runs `.github/workflows/release.yml`, which builds every
-package and attaches it to a **draft** GitHub Release. Nothing is public until you publish the
-draft, and "Check for updates" in the app only sees published releases.
+A release takes two steps: run the **Release PR** workflow, then merge the pull request it opens.
+Merging runs the **Release** workflow, which builds every package and, once you approve it, publishes
+the GitHub Release. That creates the `vX.Y.Z` tag. "Check for updates" in the app sees the release
+as soon as it is published.
 
 ## Packages
 
@@ -29,43 +30,58 @@ Gatekeeper.
 
 ## Steps
 
-1. Pick the version from the commits since the last tag (Conventional Commits): a `feat` means
-   a minor bump, only `fix`/`perf` a patch, a breaking change a major bump (minor while we are
-   on 0.x).
-2. Set it everywhere and commit on a branch, then merge it through a PR like any change:
+1. Actions → **Release PR** → Run workflow on `main`, or `gh workflow run release-pr.yml --ref main`.
+2. It opens (or updates) the pull request `chore(release): X.Y.Z` from the branch `release/next`,
+   with the version in every file and a new section in [`CHANGELOG.md`](../CHANGELOG.md). It also
+   starts CI on that branch, on Linux, Windows and macOS. Ordinary pull requests skip macOS, so this
+   is where a macOS problem first shows up.
+3. Check the changelog section; it becomes the release notes. Rewrite unclear lines in the pull
+   request if you like, in extra commits.
+4. Squash and merge, keeping the title `chore(release): X.Y.Z`.
+5. **Release** (`.github/workflows/release.yml`) builds the packages and waits for your approval in
+   the `release` environment. Before approving, you can download the packages from the run and
+   smoke-test the one for your system (for the `.deb`: upgrade over the previous release with
+   `sudo apt install ./…deb`) and Portable Mode. Do that for a breaking Library format change.
 
-   ```sh
-   node scripts/release.mjs version 0.2.0
-   git commit -am "chore(release): 0.2.0"
-   ```
+If `main` moved after the release PR was opened, run Release PR again before merging: otherwise the
+extra commits ship in this release without appearing in any changelog. Running it again replaces
+`release/next`, including your edits.
 
-   It updates `package.json`, `package-lock.json`, `src-tauri/tauri.conf.json` (the version the
-   update check compares), both `Cargo.toml` files and `Cargo.lock`. It also adds a `<release>`
-   entry (today's date) to the `.deb`'s AppStream metainfo, which App Center shows as the
-   version history; the tag check fails if that entry is missing.
-3. Tag the merged commit on `main` and push the tag:
+Release runs on every push to `main`, but builds only if the version in `package.json` has no tag
+and the head commit is `chore(release): X.Y.Z` for that version (with or without ` (#123)`). Other pushes end after one short GitHub-hosted job. A
+release uses one Blacksmith Linux runner; Windows and macOS run on free GitHub-hosted ones.
 
-   ```sh
-   git switch main && git pull
-   git tag v0.2.0 && git push origin v0.2.0
-   ```
+## Version
 
-4. The workflow fails early if any file disagrees with the tag. Otherwise it drafts the release
-   with notes from `.github/release-notes.md`, filled by `node scripts/release.mjs notes v0.2.0`
-   (breaking changes, then `feat`, `fix` and `perf` subjects; website commits are left out).
-5. When all three builds are attached, check the draft:
-   - five files: AppImage, `.deb`, `-setup.exe`, `-portable.exe`, `.dmg`
-   - rewrite the generated notes where a subject doesn't make sense to a reader
-   - smoke-test at least the package for your own system (for the `.deb`: upgrade over the
-     previous release with `sudo apt install ./…deb`), and Portable Mode with an empty
-     `Feedrico Library` folder next to the AppImage or portable `.exe`
-6. Publish the draft.
+The last `v*` tag plus the highest bump among the commits since then:
 
-If a build fails, fix it on `main`, delete the draft and the tag (`git push --delete origin
-v0.2.0`), and tag again. Re-running a failed job uploads into the same draft (`--clobber`).
+| Commits | Bump |
+|---|---|
+| breaking change (`!` or `BREAKING CHANGE:`) | major, but minor while we are on 0.x |
+| `feat` | minor |
+| `fix`, `perf` | patch |
+| anything else, and everything with scope `site` | none: Release PR fails |
+
+The `bump` input overrides this, for example `-f bump=patch` for a release with only dependency
+updates. 1.0.0 only happens with `-f bump=major`. To see the next version locally:
+`git fetch --tags && node scripts/release.mjs next`.
+
+The next version is counted from the last tag, not from the version in the files.
+
+## If something fails
+
+Nothing is published unless all three builds succeed. Re-run the failed jobs, or fix the problem on
+`main` and run **Release** by hand (`gh workflow run release.yml --ref main`): as long as the tag
+does not exist, it releases the current `main` with the version in `package.json`, and replaces a
+leftover draft. A published release is never touched.
+
+## Repository settings
+
+- Environment `release`: deployment branch `main` only, with the owner as required reviewer.
+- Actions → General → "Allow GitHub Actions to create and approve pull requests": on.
 
 ## Library format changes
 
 A release that bumps the Library format version is breaking for older apps (`feat(library)!`).
-Walk the version scenario matrix A–E in [`personas.md`](personas.md) before tagging, and keep
-the breaking change text readable: it becomes the first section of the release notes.
+Walk the version scenario matrix A–E in [`personas.md`](personas.md) before merging the release PR,
+and keep the breaking change text readable: it becomes the first section of the release notes.

@@ -37,12 +37,24 @@ webview libraries, unlike the Tauri shell. That also keeps the PR job on cheap r
 
 | Workflow | Trigger | Runners | What it does |
 |---|---|---|---|
-| `ci.yml` | `pull_request`, `workflow_dispatch` | Blacksmith (billed) for Linux and macOS; GitHub-hosted for Windows | `npm run check`, `npm test`, `npm run build`; `cargo fmt/clippy/test`; Tauri build on 3 OSes |
-| `commits.yml` | `pull_request` + `push` to main | GitHub-hosted | commitlint on the PR's commits |
+| `ci.yml` | `pull_request`, `workflow_dispatch` | GitHub-hosted | `npm run check`, `npm test`, `npm run build`; `cargo fmt/clippy/test` on Linux; Tauri build on Windows; gate `CI passed`. Started with `workflow_dispatch`: Rust and Tauri build on Linux, Windows and macOS |
+| `commits.yml` | `pull_request` + `push` to main | GitHub-hosted | commitlint on the PR's commits and its title (the commit a squash merge puts on main) |
 | `review.yml` | `pull_request`, `workflow_dispatch` | GitHub-hosted | see below |
 | `codeql.yml` | `pull_request`, `workflow_dispatch` | GitHub-hosted | CodeQL for JavaScript/TypeScript and Rust, uploads to code scanning |
 | `perf.yml` | weekly cron + dispatch | Blacksmith (billed) | performance budgets report (never gates) |
-| `release.yml` | `v*` tags | mixed | draft release + packages |
+| `release-pr.yml` | `workflow_dispatch` only | GitHub-hosted | version from the commits, `CHANGELOG.md`, release pull request, starts `ci.yml` on it |
+| `release.yml` | `push` to main, `workflow_dispatch` | Blacksmith (billed) for Linux packages; GitHub-hosted for the rest | after a merged release PR only: packages, GitHub Release (see [`releasing.md`](releasing.md)) |
+
+**`CI passed`** is the only required status check. It is the last job of `ci.yml` and fails if any
+job before it failed or was cancelled; skipped is fine. `ci.yml` has no `paths` filter, so it
+reports on every pull request: its first job, **Detect changes**, skips frontend, Rust and build
+when the diff only touches `*.md`, `docs/`, `brand/` or `LICENSE`. A manual run always runs all.
+
+**Platforms:** pull requests only prove that the app compiles, on Linux and Windows, and run the Rust
+tests on Linux. macOS, and the Rust tests on Windows, run for the release PR: `release-pr.yml` starts
+the full matrix on it, so a platform problem shows up before the release is merged. For a change to
+platform code, or a Tauri update, start the full matrix yourself:
+`gh workflow run ci.yml --ref <branch>`.
 
 `review.yml` jobs, all on `ubuntu-latest`:
 
@@ -66,9 +78,10 @@ webview libraries, unlike the Tauri shell. That also keeps the PR job on cheap r
 
 ## Why everything new is GitHub-hosted and PR-only
 
-Linux and macOS CI run on billed Blacksmith runners, so the rule is: **CI runs on pull requests
-only, never again on `main` pushes** (GitHub merges by rebase, so a push to main is the PR
-that just passed — re-running would double the billed minutes). `review.yml` and
+Pull requests run on free GitHub-hosted runners; billed Blacksmith runners are only for releases and
+the weekly performance run. The rule stays: **CI runs on pull requests
+only, never again on `main` pushes** (GitHub squash merges, so a push to main is the PR
+that just passed — re-running would test the same code twice). `review.yml` and
 `codeql.yml` therefore have no `push` trigger at all, and every job in them runs on
 GitHub-hosted `ubuntu-latest`, which is free for a public repository — the same precedent
 as `commits.yml`.

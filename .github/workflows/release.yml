@@ -1,46 +1,70 @@
 name: Release
 
-# Pushing a tag like v0.2.0 builds every package and attaches it to a *draft* GitHub Release.
-# Nothing is public until someone reviews the draft and publishes it (docs/releasing.md).
+# Runs on every push to main and releases only when that push is a merged release PR
+# (release-pr.yml): the version in package.json has no tag yet and the head commit is
+# `chore(release): <that version>`, plus the ` (#123)` a squash merge adds. Every other push ends
+# after the cheap `plan` job. Run it by hand on main to
+# retry a failed release (docs/releasing.md). Publishing the GitHub Release creates the tag, and
+# the release appears only after every package has been built.
 on:
   push:
-    tags: ['v[0-9]+.[0-9]+.[0-9]+']
+    branches: [main]
+  workflow_dispatch:
 
 permissions:
-  contents: write
-
-concurrency:
-  group: release-${{ github.ref }}
-  cancel-in-progress: false
+  contents: read
 
 env:
   CARGO_TERM_COLOR: always
-  TAG: ${{ github.ref_name }}
-  GH_TOKEN: ${{ github.token }}
 
 jobs:
-  draft:
-    name: Check version and draft the release
+  plan:
+    name: Is there a release to build?
     runs-on: ubuntu-latest
+    timeout-minutes: 10
+    outputs:
+      release: ${{ steps.plan.outputs.release }}
+      version: ${{ steps.plan.outputs.version }}
     steps:
+      - name: Refuse to release from anywhere but main
+        if: github.ref != 'refs/heads/main'
+        run: |
+          echo "::error::Releases are cut from main, this run is on $GITHUB_REF_NAME."
+          exit 1
       - uses: actions/checkout@v7
         with:
+          # All tags.
           fetch-depth: 0
       - uses: actions/setup-node@v7
         with:
           node-version: 24
-      - name: Every file carries the tag version
-        run: node scripts/release.mjs check "$TAG"
-      - name: Release notes from Conventional Commits
-        run: node scripts/release.mjs notes "$TAG" > release-notes.md
-      - name: Create the draft (or reuse it when re-running)
+      - name: Compare the version with the tags
+        id: plan
         run: |
-          gh release view "$TAG" > /dev/null 2>&1 ||
-            gh release create "$TAG" --draft --verify-tag --title "Feedrico ${TAG#v}" --notes-file release-notes.md
+          version="$(node -p "require('./package.json').version")"
+          requested="$(node scripts/release.mjs requested "$version")"
+          release=false
+          if git rev-parse --quiet --verify "refs/tags/v$version" > /dev/null; then
+            echo "v$version is already released." >> "$GITHUB_STEP_SUMMARY"
+          elif [ "$GITHUB_EVENT_NAME" = workflow_dispatch ] || [ "$requested" = true ]; then
+            node scripts/release.mjs notes "$version" > release-notes.md
+            release=true
+            { echo "# Feedrico $version"; echo; cat release-notes.md; } >> "$GITHUB_STEP_SUMMARY"
+          else
+            echo "v$version has no tag, but this is not its release commit." >> "$GITHUB_STEP_SUMMARY"
+          fi
+          echo "version=$version" >> "$GITHUB_OUTPUT"
+          echo "release=$release" >> "$GITHUB_OUTPUT"
+      - uses: actions/upload-artifact@v7
+        if: steps.plan.outputs.release == 'true'
+        with:
+          name: release-notes
+          path: release-notes.md
 
   build:
     name: Package for ${{ matrix.name }}
-    needs: draft
+    needs: plan
+    if: needs.plan.outputs.release == 'true'
     strategy:
       fail-fast: false
       matrix:
@@ -59,6 +83,9 @@ jobs:
             args: --target universal-apple-darwin --bundles dmg
             out: target/universal-apple-darwin/release/bundle
     runs-on: ${{ matrix.os }}
+    timeout-minutes: 90
+    env:
+      VERSION: ${{ needs.plan.outputs.version }}
     steps:
       - uses: actions/checkout@v7
       - name: Linux webview dependencies
@@ -75,6 +102,9 @@ jobs:
           node-version: 24
           cache: npm
       - run: npm ci
+      - name: Every file carries the version
+        shell: bash
+        run: node scripts/release.mjs check "v$VERSION"
       - name: Build
         env:
           # linuxdeploy is itself an AppImage; runners have no FUSE.
@@ -83,17 +113,68 @@ jobs:
       - name: Collect packages
         shell: bash
         run: |
-          version="${TAG#v}"
           mkdir upload
           find "${{ matrix.out }}" -maxdepth 2 -type f \
             \( -name '*.AppImage' -o -name '*.deb' -o -name '*-setup.exe' -o -name '*.dmg' \) \
             -exec cp {} upload/ \;
           if [ "$RUNNER_OS" = Windows ]; then
             # The plain executable is the portable build: it honours Portable Mode.
-            cp target/release/feedrico.exe "upload/Feedrico_${version}_x64-portable.exe"
+            cp target/release/feedrico.exe "upload/Feedrico_${VERSION}_x64-portable.exe"
           fi
           ls -l upload
           test -n "$(ls upload)"
-      - name: Attach to the draft release
-        shell: bash
-        run: gh release upload "$TAG" upload/* --clobber
+      - uses: actions/upload-artifact@v7
+        with:
+          name: package-${{ matrix.name }}
+          path: upload/*
+          if-no-files-found: error
+
+  release:
+    name: Publish the GitHub Release
+    needs: [plan, build]
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    # Limited to main and waits for the owner's approval (repository settings).
+    environment: release
+    # Only here, so that ordinary pushes to main can't cancel a release that waits its turn.
+    concurrency:
+      group: release
+      cancel-in-progress: false
+    permissions:
+      contents: write
+    env:
+      GH_TOKEN: ${{ github.token }}
+      GH_REPO: ${{ github.repository }}
+      VERSION: ${{ needs.plan.outputs.version }}
+    steps:
+      - uses: actions/download-artifact@v8
+        with:
+          name: release-notes
+      - uses: actions/download-artifact@v8
+        with:
+          pattern: package-*
+          merge-multiple: true
+          path: packages
+      - name: All five packages are there
+        run: |
+          ls -l packages
+          for suffix in _amd64.AppImage _amd64.deb _x64-setup.exe _x64-portable.exe _universal.dmg; do
+            test -f "packages/Feedrico_${VERSION}${suffix}" ||
+              { echo "::error::Feedrico_${VERSION}${suffix} is missing."; exit 1; }
+          done
+      - name: Create the release
+        run: |
+          tag="v$VERSION"
+          # A draft left over from an earlier run is replaced; a published release never is.
+          if draft="$(gh release view "$tag" --json isDraft --jq .isDraft 2> /dev/null)"; then
+            if [ "$draft" != true ]; then
+              echo "::error::$tag is already published."
+              exit 1
+            fi
+            gh release delete "$tag" --yes
+          fi
+          # Uploads into a draft first, then publishes; publishing creates the tag on this commit.
+          gh release create "$tag" packages/* --draft --target "$GITHUB_SHA" \
+            --title "Feedrico $VERSION" --notes-file release-notes.md
+          gh release edit "$tag" --draft=false --latest
+          gh release view "$tag" --json url --jq .url >> "$GITHUB_STEP_SUMMARY"
