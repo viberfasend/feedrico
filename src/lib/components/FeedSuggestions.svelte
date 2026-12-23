@@ -3,6 +3,8 @@
   // by default): Feeds on sites the user's own Assistant proposes, each verified before it shows.
   // Opens at once with a progress line, then lists what was found with Follow and Dismiss per
   // Feed, a Folder to follow into, and Dismiss all. Errors and empty results are said plainly.
+  // The dialog keeps one height in every phase: the list (or its placeholder) takes the slack.
+  import { tick } from 'svelte';
   import { assist, describeError } from '../assistant-state.svelte';
   import { feedSuggestions } from '../feed-suggestions.svelte';
   import { app } from '../state.svelte';
@@ -33,6 +35,40 @@
   ]);
   const anyNew = $derived(s.suggestions.some((x) => x.state === 'new'));
   const sitesLabel = (n: number) => (n === 1 ? '1 suggested site' : `${n} suggested sites`);
+  let list = $state<HTMLUListElement>();
+  let footer = $state<HTMLDivElement>();
+  const closeButton = () => [...(footer?.querySelectorAll('button') ?? [])].at(-1);
+
+  /** Follow disables its own button: the row takes the focus, and Tab goes on from there. */
+  function follow(event: MouseEvent, url: string) {
+    (event.currentTarget as HTMLElement).closest('li')?.focus({ preventScroll: true });
+    void s.follow(url);
+  }
+
+  /** Dismissing removes the focused button: focus moves to the next Dismiss, or to Close. */
+  async function dismiss(url: string) {
+    const buttons = () => [...(list?.querySelectorAll<HTMLButtonElement>('[data-dismiss] button') ?? [])];
+    const index = buttons().findIndex((b) => b === document.activeElement);
+    s.dismiss(url);
+    await tick();
+    if (index < 0) return;
+    const left = buttons();
+    (left[Math.min(index, left.length - 1)] ?? closeButton())?.focus();
+  }
+
+  async function dismissAll() {
+    s.dismissAll();
+    await tick();
+    closeButton()?.focus();
+  }
+
+  /** The same search again, after an error. */
+  function retry() {
+    if (!s.source) return;
+    if (assistant) void s.startAssistant(s.source.feedId);
+    else if (s.source.feedId !== null) void s.start(s.source.feedId);
+  }
+
   const canAsk = $derived(
     !assistant && !s.running && s.assistantName !== null && s.source?.feedId !== null && s.source?.feedId !== undefined,
   );
@@ -58,10 +94,16 @@
       {:else}
         <p class="progress" aria-busy="true">Looking for Feeds on {place}…</p>
       {/if}
+      <!-- Holds the place of the rows. Static on purpose: calm, and nothing to reduce. -->
+      <div class="placeholder" aria-hidden="true">
+        {#each [36, 28, 42, 32] as width (width)}
+          <span class="ghost-row"><span style:width="{width}%"></span><span style:width="{width + 18}%"></span></span>
+        {/each}
+      </div>
     {:else if s.phase === 'stopped'}
-      <p class="intro">Stopped. Nothing was suggested.</p>
+      <p class="message">Stopped. Nothing was suggested.</p>
     {:else if s.phase === 'error'}
-      <div class="error">
+      <div class="message">
         {#if assistant && assistantError}
           <p class="what">{assistantError.what}</p>
           <p class="next">{assistantError.next}</p>
@@ -72,13 +114,13 @@
       </div>
     {:else if s.suggestions.length === 0}
       {#if assistant}
-        <p class="intro">
+        <p class="message">
           {s.checked
             ? `None of the ${s.checked} sites ${name} suggested had a Feed you don’t follow yet.`
             : `${name} suggested no new sites.`}
         </p>
       {:else}
-        <p class="intro">No new Feeds found on {place}. Feeds you already follow aren’t listed.</p>
+        <p class="message">No new Feeds found on {place}. Feeds you already follow aren’t listed.</p>
       {/if}
     {:else}
       <p class="intro">
@@ -93,19 +135,24 @@
       {#if assistant && s.dropped > 0}
         <p class="note">{sitesLabel(s.dropped)} had no Feed and were left out.</p>
       {/if}
-      <label class="folder">
-        <span>Follow into</span>
-        <Select
-          label="Folder for followed Feeds"
-          value={s.folderId === null ? '' : String(s.folderId)}
-          options={folderOptions}
-          onchange={(v) => (s.folderId = v === '' ? null : Number(v))}
-        />
-      </label>
+      <div class="toolbar">
+        <label class="folder">
+          <span>Follow into</span>
+          <Select
+            label="Folder for followed Feeds"
+            value={s.folderId === null ? '' : String(s.folderId)}
+            options={folderOptions}
+            onchange={(v) => (s.folderId = v === '' ? null : Number(v))}
+          />
+        </label>
+        {#if anyNew}
+          <Button variant="ghost" onclick={() => void dismissAll()}>Dismiss all</Button>
+        {/if}
+      </div>
       {#if s.offered.length > 0}
-        <ul class="suggestions" aria-label="Suggested Feeds">
+        <ul class="suggestions" aria-label="Suggested Feeds" bind:this={list}>
           {#each s.offered as suggestion (suggestion.url)}
-            <li class="suggestion">
+            <li class="suggestion" tabindex="-1">
               <div class="info">
                 <span class="suggestion-title" title={suggestion.title}>{suggestion.title}</span>
                 {#if suggestion.reason}
@@ -118,38 +165,39 @@
                   <Button variant="ghost" disabled ariaLabel={`Following ${suggestion.title}`}>Following</Button>
                 {:else}
                   <Button
-                    variant="primary"
                     disabled={suggestion.state === 'adding'}
                     ariaLabel={`Follow ${suggestion.title}`}
-                    onclick={() => void s.follow(suggestion.url)}
+                    onclick={(event) => follow(event, suggestion.url)}
                   >
                     {suggestion.state === 'adding' ? 'Following…' : 'Follow'}
                   </Button>
-                  <Button
-                    variant="ghost"
-                    disabled={suggestion.state === 'adding'}
-                    ariaLabel={`Dismiss ${suggestion.title}`}
-                    onclick={() => s.dismiss(suggestion.url)}
-                  >
-                    Dismiss
-                  </Button>
+                  <span data-dismiss>
+                    <Button
+                      variant="ghost"
+                      disabled={suggestion.state === 'adding'}
+                      ariaLabel={`Dismiss ${suggestion.title}`}
+                      onclick={() => void dismiss(suggestion.url)}
+                    >
+                      Dismiss
+                    </Button>
+                  </span>
                 {/if}
               </div>
             </li>
           {/each}
         </ul>
       {:else}
-        <p class="intro">Nothing left to follow{assistant ? '' : ` from ${place}`}.</p>
+        <p class="message">Nothing left to follow{assistant ? '' : ` from ${place}`}.</p>
       {/if}
     {/if}
 
-    <div class="dialog-actions">
+    <div class="dialog-actions" bind:this={footer}>
       {#if canAsk && s.source?.feedId != null}
         {@const feedId = s.source.feedId}
         <Button class="ask" onclick={() => void s.startAssistant(feedId)}>Ask {name} for similar sites</Button>
       {/if}
-      {#if anyNew}
-        <Button variant="ghost" onclick={() => s.dismissAll()}>Dismiss all</Button>
+      {#if s.phase === 'error'}
+        <Button onclick={retry}>Try again</Button>
       {/if}
       {#if s.running && assistant}
         <Button onclick={() => s.stop()}>Stop</Button>
@@ -160,45 +208,71 @@
 {/if}
 
 <style>
-  :global(.feed-suggestions-dialog) {
-    width: min(var(--dialog-wide-width), calc(100vw - 2rem)) !important;
+  :global(div.dialog.feed-suggestions-dialog) {
+    display: flex;
+    flex-direction: column;
+    width: min(var(--dialog-wide-width), calc(100vw - 2rem));
+    height: min(var(--dialog-list-height), calc(100vh - 2rem));
   }
   .progress,
   .intro {
     margin: 0 0 var(--space-stack-md);
     color: var(--color-text-muted);
   }
-  .error {
-    margin: 0 0 var(--space-stack-md);
-  }
-  .error .what {
+  /* No list to show: the message sits in the middle of its place. */
+  .message {
+    flex: 1;
+    display: grid;
+    align-content: center;
+    justify-items: center;
     margin: 0;
+    padding-inline: var(--space-inset-xl);
+    color: var(--color-text-muted);
+    text-align: center;
+  }
+  .message .what {
+    margin: 0;
+    color: var(--color-text-default);
     font-weight: var(--font-weight-medium);
   }
-  .error .next {
+  .message .next {
     margin: var(--space-stack-xs, 0.25em) 0 0;
     color: var(--color-text-muted);
     font-size: var(--font-size-small);
   }
+  .toolbar {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: var(--space-inline-md);
+    margin: 0 0 var(--space-stack-sm);
+  }
   .folder {
     display: flex;
-    max-width: 24rem;
+    flex: 0 1 24rem;
+    min-width: 0;
     align-items: center;
     gap: var(--space-inline-sm);
-    margin: 0 0 var(--space-stack-md);
     color: var(--color-text-muted);
     font-size: var(--font-size-small);
   }
   .folder span {
     white-space: nowrap;
   }
-  .suggestions {
-    list-style: none;
+  .suggestions,
+  .placeholder {
+    flex: 1;
+    min-height: 0;
     margin: 0 0 var(--space-stack-md);
     padding: 0;
+    border-block: 1px solid var(--color-border-subtle);
+  }
+  .suggestions {
+    list-style: none;
     display: grid;
-    gap: var(--space-stack-xs, 0.25em);
-    max-height: 50vh;
+    /* minmax(0, …): a long title ends in an ellipsis instead of pushing the buttons out. */
+    grid-template-columns: minmax(0, 1fr);
+    align-content: start;
     overflow-y: auto;
     overscroll-behavior-y: none;
   }
@@ -206,9 +280,28 @@
     display: flex;
     align-items: center;
     gap: var(--space-inline-md);
-    padding: var(--space-inset-sm) var(--space-inset-md);
-    border-radius: var(--radius-control);
-    background: var(--color-surface-raised);
+    padding: var(--space-inset-sm);
+  }
+  .suggestion:focus-visible {
+    outline-offset: calc(var(--focus-ring-width) * -1);
+  }
+  .suggestion + .suggestion {
+    border-block-start: 1px solid var(--color-border-subtle);
+  }
+  .placeholder {
+    overflow: hidden;
+  }
+  .ghost-row {
+    display: grid;
+    align-content: center;
+    gap: var(--space-stack-sm);
+    height: var(--broken-feeds-row-height);
+    padding-inline: var(--space-inset-sm);
+  }
+  .ghost-row span {
+    height: var(--space-stack-sm);
+    border-radius: var(--radius-pill);
+    background: var(--color-surface-sunken);
   }
   .info {
     flex: 1;
