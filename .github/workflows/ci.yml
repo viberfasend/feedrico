@@ -4,6 +4,11 @@ name: CI
 # Run by hand on main if needed. All jobs use GitHub-hosted runners, which are free for a public
 # repository; the billed Blacksmith runners are for releases and the weekly performance run.
 #
+# A pull request gets the minimum: formatting, lints and tests on Linux, and one real Tauri build on
+# Windows, so both systems compile. All three systems, macOS included, run only when CI is started
+# with `workflow_dispatch`: release-pr.yml does that for every release PR, and you can do it by hand
+# for a branch with platform code (`gh workflow run ci.yml --ref <branch>`).
+#
 # `CI passed` is the only required status check, so it must report on every pull request: no
 # `paths` filter here. The `changes` job skips the expensive jobs for a docs-only diff instead.
 on:
@@ -67,7 +72,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        os: [ubuntu-latest, windows-latest, macos-latest]
+        os: ${{ fromJSON(github.event_name == 'pull_request' && '["ubuntu-latest"]' || '["ubuntu-latest","windows-latest","macos-latest"]') }}
     runs-on: ${{ matrix.os }}
     steps:
       - uses: actions/checkout@v7
@@ -98,7 +103,8 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        os: [ubuntu-latest, windows-latest, macos-latest]
+        # Windows for pull requests: the Rust job above already compiles the app on Linux.
+        os: ${{ fromJSON(github.event_name == 'pull_request' && '["windows-latest"]' || '["ubuntu-latest","windows-latest","macos-latest"]') }}
     runs-on: ${{ matrix.os }}
     steps:
       - uses: actions/checkout@v7
