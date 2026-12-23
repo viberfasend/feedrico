@@ -2,6 +2,7 @@
   import { onMount } from 'svelte';
   import { LAYOUTS, type Layout } from '../api';
   import { assist } from '../assistant-state.svelte';
+  import { formatCount, mediumDate } from '../format';
   import { app } from '../state.svelte';
   import ActionBar from '../ui/ActionBar.svelte';
   import ActionButton from '../ui/ActionButton.svelte';
@@ -95,9 +96,8 @@
   const dateRange = $derived.by(() => {
     const a = app.searchAssisted;
     if (!app.search.trim() || !a || (a.since == null && a.until == null)) return null;
-    const fmt = (t: number) => new Date(t * 1000).toLocaleDateString(undefined, { dateStyle: 'medium' });
-    if (a.since != null && a.until != null) return `from ${fmt(a.since)} – ${fmt(a.until)}`;
-    return a.since != null ? `since ${fmt(a.since)}` : `until ${fmt(a.until!)}`;
+    if (a.since != null && a.until != null) return `from ${mediumDate(a.since)} – ${mediumDate(a.until)}`;
+    return a.since != null ? `since ${mediumDate(a.since)}` : `until ${mediumDate(a.until!)}`;
   });
   const showAssistantPanel = $derived(assist.viewRun !== null);
 
@@ -158,7 +158,7 @@
              actions, and it never takes width from the title. -->
         {#if !app.hideCounts || dateRange}
           <div class="caption">
-            {#if !app.hideCounts}<span class="total">{app.total.toLocaleString()} Article{app.total === 1 ? '' : 's'}</span>{/if}
+            {#if !app.hideCounts}<span class="total">{formatCount(app.total)} Article{app.total === 1 ? '' : 's'}</span>{/if}
             {#if dateRange}
               <button
                 class="dates"
@@ -254,7 +254,7 @@
     </div>
     {#if app.hiddenWithoutImage > 0}
       <p class="note" role="status">
-        {app.hiddenWithoutImage.toLocaleString()} Article{app.hiddenWithoutImage === 1 ? '' : 's'} without images not shown
+        {formatCount(app.hiddenWithoutImage)} Article{app.hiddenWithoutImage === 1 ? '' : 's'} without images not shown
       </p>
     {/if}
     {#if app.refresh}
@@ -281,7 +281,7 @@
           ></div>
         </div>
         <span class="ferrico-text" role="status">
-          Saving to Ferrico… {app.ferricoExport.done.toLocaleString()} / {app.ferricoExport.total.toLocaleString()}
+          Saving to Ferrico… {formatCount(app.ferricoExport.done)} / {formatCount(app.ferricoExport.total)}
         </span>
       {:else if app.ferricoStatusError}
         <Icon name="warning" size={15} />
@@ -289,8 +289,8 @@
       {:else if app.ferricoStatus}
         {#if app.ferricoStatus.notSaved > 0}
           <span class="ferrico-text" role="status">
-            <strong>{app.ferricoStatus.notSaved.toLocaleString()}</strong>
-            of {app.ferricoStatus.total.toLocaleString()} starred not yet in Ferrico
+            <strong>{formatCount(app.ferricoStatus.notSaved)}</strong>
+            of {formatCount(app.ferricoStatus.total)} starred not yet in Ferrico
           </span>
           <Button
             variant="primary"
@@ -302,7 +302,7 @@
         {:else}
           <Icon name="check" size={15} />
           <span class="ferrico-text" role="status">
-            All {app.ferricoStatus.total.toLocaleString()} starred are in Ferrico
+            All {formatCount(app.ferricoStatus.total)} starred are in Ferrico
           </span>
         {/if}
       {:else}

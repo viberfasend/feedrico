@@ -4,6 +4,7 @@
   import type { FeedNode, FolderNode } from '../api';
   import { assist } from '../assistant-state.svelte';
   import { folderSuggestions } from '../folder-suggestions.svelte';
+  import { formatCount, mediumDateTime } from '../format';
   import { formatShortcut } from '../shortcuts';
   import { app, type Selection } from '../state.svelte';
   import ActionButton from '../ui/ActionButton.svelte';
@@ -167,7 +168,7 @@
   }
 
   const brokenTitle = (f: FeedNode) =>
-    `${f.lastError} · ${f.lastSuccessAt ? `last worked ${new Date(f.lastSuccessAt * 1000).toLocaleString()}` : 'has never worked'}`;
+    `${f.lastError} · ${f.lastSuccessAt ? `last worked ${mediumDateTime(f.lastSuccessAt)}` : 'has never worked'}`;
 </script>
 
 {#snippet feedRow(feed: FeedNode, nested: boolean)}
@@ -199,8 +200,8 @@
         {/if}
         {#if feed.unread}
           <span class="count">
-            <span class="sr-only">{app.hideCounts ? 'has unread Articles' : `${feed.unread} unread`}</span>
-            <span aria-hidden="true">{feed.unread}</span>
+            <span class="sr-only">{app.hideCounts ? 'has unread Articles' : `${formatCount(feed.unread)} unread`}</span>
+            <span aria-hidden="true">{formatCount(feed.unread)}</span>
           </span>
         {/if}
       </button>
@@ -247,8 +248,8 @@
             <span class="title" title={item.label}>{item.label}</span>
             {#if item.count() && !(app.hideCounts && item.selection.kind === 'starred')}
               <span class="count">
-                <span class="sr-only">{app.hideCounts ? 'has unread Articles' : `${item.count()} ${item.selection.kind === 'starred' ? 'starred' : 'unread'}`}</span>
-                <span aria-hidden="true">{item.count()}</span>
+                <span class="sr-only">{app.hideCounts ? 'has unread Articles' : `${formatCount(item.count())} ${item.selection.kind === 'starred' ? 'starred' : 'unread'}`}</span>
+                <span aria-hidden="true">{formatCount(item.count())}</span>
               </span>
             {/if}
           </button>
@@ -294,8 +295,8 @@
                   {/if}
                   {#if folder.unread}
                     <span class="count">
-                      <span class="sr-only">{app.hideCounts ? 'has unread Articles' : `${folder.unread} unread`}</span>
-                      <span aria-hidden="true">{folder.unread}</span>
+                      <span class="sr-only">{app.hideCounts ? 'has unread Articles' : `${formatCount(folder.unread)} unread`}</span>
+                      <span aria-hidden="true">{formatCount(folder.unread)}</span>
                     </span>
                   {/if}
                 </button>
