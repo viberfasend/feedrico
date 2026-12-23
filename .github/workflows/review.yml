@@ -4,7 +4,7 @@ name: Review
 # post ONE review-checklist comment tailored to the diff, and report test coverage.
 #
 # GitHub-hosted ubuntu-latest only, like commits.yml: these jobs are cheap and must never
-# land on the billed Blacksmith runners that ci.yml/perf.yml/release.yml use. Pull requests
+# land on the billed Blacksmith runners that perf.yml/release.yml use. Pull requests
 # only (plus manual dispatch): GitHub squash merges, so a push to main is the PR that
 # just passed — re-running here would double the work without new information.
 on:
@@ -81,7 +81,7 @@ jobs:
             if (docsOnly) {
               jobs.push('`ci.yml` **Detect changes** and **CI passed** only: a docs-only diff skips frontend, rust and build');
             } else {
-              jobs.push('`ci.yml` **frontend** (npm run check, test, build), **rust** (fmt/clippy/test) and **build** (tauri build) on Linux, Windows, macOS, then **CI passed**');
+              jobs.push('`ci.yml` **frontend** (npm run check, test, build), **rust** (fmt/clippy/test) on Linux and **build** (tauri build) on Windows, then **CI passed**. macOS and the full matrix run for the release PR');
             }
             jobs.push('`commits.yml` (commitlint), `codeql.yml` and this `review.yml`');
 

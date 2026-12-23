@@ -1,14 +1,20 @@
 name: CI
 
 # Pull requests only: GitHub squash merges, so a push to main is the PR that just passed.
-# Re-running it there doubled the billed Blacksmith minutes. Run by hand on main if needed.
+# Run by hand on main if needed. All jobs use GitHub-hosted runners, which are free for a public
+# repository; the billed Blacksmith runners are for releases and the weekly performance run.
+#
+# A pull request gets the minimum: formatting, lints and tests on Linux, and one real Tauri build on
+# Windows, so both systems compile. All three systems, macOS included, run only when CI is started
+# with `workflow_dispatch`: release-pr.yml does that for every release PR, and you can do it by hand
+# for a branch with platform code (`gh workflow run ci.yml --ref <branch>`).
 #
 # `CI passed` is the only required status check, so it must report on every pull request: no
-# `paths` filter here. The `changes` job skips the billed jobs for a docs-only diff instead.
+# `paths` filter here. The `changes` job skips the expensive jobs for a docs-only diff instead.
 on:
   pull_request:
     # Only activities that change a PR's code: labels, description edits or review requests would
-    # otherwise rerun the billed jobs and cancel-in-progress would kill in-flight runs for a diff
+    # otherwise rerun the expensive jobs and cancel-in-progress would kill in-flight runs for a diff
     # that never changed.
     types: [opened, synchronize, reopened]
   workflow_dispatch:
@@ -47,7 +53,7 @@ jobs:
     name: UI, tokens and contrast
     needs: changes
     if: needs.changes.outputs.code == 'true'
-    runs-on: blacksmith-4vcpu-ubuntu-2404
+    runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v7
       - uses: actions/setup-node@v7
@@ -66,8 +72,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        # Linux on Blacksmith (org runners, like primico); macOS and Windows on GitHub-hosted.
-        os: [blacksmith-4vcpu-ubuntu-2404, windows-latest, blacksmith-6vcpu-macos-latest]
+        os: ${{ fromJSON(github.event_name == 'pull_request' && '["ubuntu-latest"]' || '["ubuntu-latest","windows-latest","macos-latest"]') }}
     runs-on: ${{ matrix.os }}
     steps:
       - uses: actions/checkout@v7
@@ -98,7 +103,8 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        os: [blacksmith-4vcpu-ubuntu-2404, windows-latest, blacksmith-6vcpu-macos-latest]
+        # Windows for pull requests: the Rust job above already compiles the app on Linux.
+        os: ${{ fromJSON(github.event_name == 'pull_request' && '["windows-latest"]' || '["ubuntu-latest","windows-latest","macos-latest"]') }}
     runs-on: ${{ matrix.os }}
     steps:
       - uses: actions/checkout@v7
