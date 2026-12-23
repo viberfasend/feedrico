@@ -48,6 +48,10 @@
       "default": {
         "$value": "{palette.paper.500}"
       },
+      "raised": {
+        "$description": "Separators and quiet outlines on surface.raised and surface.overlay (dialogs), where border.subtle has the surface's own colour in the dark theme. Decorative only: controls use border.default.",
+        "$value": "{palette.paper.200}"
+      },
       "strong": {
         "$value": "{palette.paper.600}"
       },

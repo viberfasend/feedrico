@@ -167,6 +167,18 @@
     "height": {
       "$value": "40rem",
       "$description": "The dialog keeps this height in every state, so its title, tabs and buttons never move."
+    },
+    "rowHeight": {
+      "$value": "56px"
+    },
+    "groupHeadHeight": {
+      "$value": "48px"
+    },
+    "folderRowHeight": {
+      "$value": "40px"
+    },
+    "radioSize": {
+      "$value": "16px"
     }
   },
   "tooltip": {
