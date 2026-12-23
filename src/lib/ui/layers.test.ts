@@ -55,6 +55,11 @@ describe('Stacking layers', () => {
     }
   });
 
+  // Bug: in Dark a tooltip has the colour of the dialog under it, so it needs an edge.
+  it.each(['Tooltip.svelte', 'ActionButton.svelte'])('%s draws an edge around its tooltip', (file) => {
+    expect(rule(component(file), '.tooltip')).toContain('border: 1px solid var(--color-border-default)');
+  });
+
   it('uses the layer tokens for every z-index, so the order lives in one place', () => {
     expect(Object.keys(components).length, 'the glob found the components').toBeGreaterThan(20);
     const raw = Object.entries(components)
