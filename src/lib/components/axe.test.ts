@@ -436,6 +436,9 @@ describe('axe over every screen state', () => {
     flushSync();
     await expectNoViolations('folder suggestions, proposals');
     folderSuggestions.reset();
+    // Ctrl+K never stacks on a dialog, so let this one leave the page first.
+    flushSync();
+    await settle();
     // The palette lists the Assistant entry only with the setup accepted.
     window.dispatchEvent(new KeyboardEvent('keydown', { key: 'k', ctrlKey: true, bubbles: true, cancelable: true }));
     await settle();
