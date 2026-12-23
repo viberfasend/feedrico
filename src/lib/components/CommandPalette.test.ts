@@ -3,6 +3,8 @@
 // the highlighted entry, and typing in its input never triggers the reading shortcuts.
 import { flushSync, mount, unmount } from 'svelte';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import source from './CommandPalette.svelte?raw';
+import inputSource from '../ui/Input.svelte?raw';
 import type { ListQuery, Sidebar } from '../api';
 
 const mockApi = {
@@ -177,6 +179,36 @@ describe('Command palette', () => {
     expect(move).not.toHaveBeenCalled();
     expect(app.selectedIndex).toBeNull();
     move.mockRestore();
+  });
+
+  it('is one tab stop: the options are reached with the arrow keys', async () => {
+    mountApp();
+    await settle();
+    await openPalette();
+    const options = [...document.querySelectorAll<HTMLElement>('.palette-dialog [role="option"]')];
+    expect(options.length).toBeGreaterThan(0);
+    expect(options.every((o) => o.tabIndex === -1)).toBe(true);
+  });
+
+  it('announces that nothing matches', async () => {
+    mountApp();
+    await settle();
+    const input = await openPalette();
+    const status = document.querySelector('.palette-dialog [role="status"]');
+    expect(status?.textContent).toBe('');
+    input.value = 'zzzz';
+    input.dispatchEvent(new Event('input', { bubbles: true }));
+    flushSync();
+    expect(status?.textContent).toBe('No matches');
+  });
+
+  // Bugs (0.7.0), only visible with a real layout, so the rules themselves are guarded: the
+  // dialog's centring outranked the palette's fixed top edge, so the field moved with every
+  // keystroke; the field was half as wide as the dialog; a long title scrolled the list sideways.
+  it('hangs from a fixed top edge and fits its content to its width', () => {
+    expect(source).toMatch(/:global\(div\.dialog\.palette-dialog\) \{\s*inset-block: 10vh auto;/);
+    expect(source).toMatch(/\.list \{[^}]*grid-template-columns: minmax\(0, 1fr\)/);
+    expect(inputSource).toMatch(/\.input \{[^}]*\swidth: 100%/);
   });
 
   it('does not open while the Add Feed dialog is open', async () => {

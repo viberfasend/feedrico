@@ -188,6 +188,7 @@
     aria-activedescendant={visible[selected] ? `palette-option-${selected}` : undefined}
     onkeydown={onInputKeydown}
   />
+  <p class="sr-only" role="status">{visible.length ? '' : 'No matches'}</p>
   <div class="list" id="palette-list" role="listbox" aria-label="Commands, Folders and Feeds">
     {#each visible as entry, i (entry.id)}
       {#if i === 0 || visible[i - 1]!.group !== entry.group}
@@ -199,29 +200,33 @@
         class="option"
         class:selected={i === selected}
         role="option"
+        tabindex="-1"
         aria-selected={i === selected}
         onclick={() => run(entry)}
         onmousemove={() => (selected = i)}
       >
         <Icon name={entry.icon} size={14} />
-        <span class="option-label">{entry.label}</span>
+        <span class="option-label" title={entry.label}>{entry.label}</span>
         {#if entry.shortcut}<kbd class="option-key" aria-hidden="true">{formatShortcut(entry.shortcut)}</kbd>{/if}
       </button>
     {:else}
-      <div class="empty">No matches</div>
+      <div class="empty" aria-hidden="true">No matches</div>
     {/each}
   </div>
 </Dialog>
 
 <style>
-  /* Passed through to the Dialog component's element, so it must be global. */
-  :global(.palette-dialog) {
-    inset-block-start: 10vh;
+  /* Passed through to the Dialog component's element, so it must be global; div.dialog outranks
+     the centring there. Hanging from a fixed top edge, the field stays put while results change. */
+  :global(div.dialog.palette-dialog) {
+    inset-block: 10vh auto;
     margin-block: 0;
     padding-block: var(--space-inset-md);
   }
   .list {
     display: grid;
+    /* minmax(0, …): a long Feed title ends in an ellipsis instead of scrolling the list sideways. */
+    grid-template-columns: minmax(0, 1fr);
     gap: 1px;
     max-height: 50vh;
     overflow-y: auto;
