@@ -81,7 +81,7 @@ jobs:
             if (docsOnly) {
               jobs.push('`ci.yml` **Detect changes** and **CI passed** only: a docs-only diff skips frontend, rust and build');
             } else {
-              jobs.push('`ci.yml` **frontend** (npm run check, test, build), **rust** (fmt/clippy/test) and **build** (tauri build) on Linux, Windows, macOS, then **CI passed**');
+              jobs.push('`ci.yml` **frontend** (npm run check, test, build), **rust** (fmt/clippy/test) on Linux and **build** (tauri build) on Windows, then **CI passed**. macOS and the full matrix run for the release PR');
             }
             jobs.push('`commits.yml` (commitlint), `codeql.yml` and this `review.yml`');
 
