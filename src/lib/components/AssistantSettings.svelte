@@ -308,9 +308,9 @@
           </div>
           <div class="control">
             {#if setup.kind === 'claudeCode'}
-              <Select label="Model" value={modelValue} options={CLAUDE_MODELS} onchange={setModel} />
+              <Select id="{ids}-model" label="Model" value={modelValue} options={CLAUDE_MODELS} onchange={setModel} />
             {:else if setup.kind === 'ollama' && ollamaOptions.length > 1}
-              <Select label="Model" value={modelValue} options={ollamaOptions} onchange={setModel} />
+              <Select id="{ids}-model" label="Model" value={modelValue} options={ollamaOptions} onchange={setModel} />
             {:else}
               <Input
                 id="{ids}-model"
@@ -388,7 +388,7 @@
             </Button>
           </div>
         </div>
-        <div class="row">
+        <div class="row" class:idle={test.state === 'idle'}>
           <div class="result" role="status" aria-live="polite" aria-label="Test result">
             {#if test.state === 'running'}
               <span class="desc">Testing…{test.text ? ' ' : ''}{test.text}</span>
@@ -422,6 +422,19 @@
   }
   .row + .row {
     border-block-start: 1px solid var(--color-border-subtle);
+  }
+  /* Buttons take only their own width, so the text beside them gets the rest. */
+  .row:has(> .actions) {
+    grid-template-columns: minmax(0, 1fr) auto;
+  }
+  /* The live region stays in place before a test; the empty row does not show. */
+  .row.idle {
+    min-height: 0;
+    padding-block: 0;
+    border-block-start: 0;
+  }
+  .row.idle .result {
+    min-height: 0;
   }
   .row.stack {
     grid-template-columns: minmax(0, 1fr);

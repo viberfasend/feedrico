@@ -5,6 +5,7 @@
 // start with OS.
 import { flushSync, mount, unmount } from 'svelte';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import source from './Settings.svelte?raw';
 import type { ListQuery, Settings, Sidebar } from '../api';
 
 const defaultSettings = (): Settings => ({
@@ -320,6 +321,27 @@ describe('Settings dialog writes through to the Library', () => {
     await openViaShortcut();
     await openSection('About Feedrico');
     expect(dialog()!.querySelector('.about-version')!.textContent).toBe('0.1.0');
+  });
+
+  // Bug (0.7.0): About Feedrico claimed to be "saved in this Library".
+  it('says what each section belongs to, and nothing where that makes no sense', async () => {
+    await mountApp();
+    await openViaShortcut();
+    const where = () => dialog()!.querySelector('.pane:not([hidden]) .where')?.textContent ?? null;
+    expect(where()).toContain('Saved in this Library');
+    await openSection('About this Library');
+    expect(where()).toBe('The Library that is open now.');
+    await openSection('This computer');
+    expect(where()).toContain('Kept on this computer only');
+    await openSection('About Feedrico');
+    expect(where()).toBeNull();
+  });
+
+  // Bugs (0.7.0), only visible with a real layout, so the rules themselves are guarded: the
+  // reading preview shrank to the pane and lost its last lines, and the path lost its end.
+  it('never cuts off the reading preview or the Library path', () => {
+    expect(source).toMatch(/\.pane > :global\(\*\) \{\s*flex: none;/);
+    expect(source).toMatch(/\.facts \.path \{[^}]*white-space: normal;/);
   });
 
   it('checks for updates on a click and offers the download when one is available', async () => {

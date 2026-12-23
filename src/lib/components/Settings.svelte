@@ -71,6 +71,15 @@
     setReader({ [field]: value } as Partial<Settings['reader']>);
   }
 
+  /** What the section's settings belong to; About Feedrico has none. */
+  const scopeOf = (value: Section): string | null => {
+    if (value === 'about') return null;
+    if (value === 'library') return 'The Library that is open now.';
+    return value === 'machine' || value === 'assistant'
+      ? 'Kept on this computer only. Another computer opening this Library has its own.'
+      : 'Saved in this Library, so it comes along to every computer that opens it.';
+  };
+
   const intervalLabel = (minutes: number) =>
     minutes < 60 ? `Every ${minutes} minutes` : minutes === 60 ? 'Every hour' : `Every ${minutes / 60} hours`;
   const daysLabel = (days: number) => (days % 365 === 0 ? (days === 365 ? '1 year' : `${days / 365} years`) : `${days} days`);
@@ -125,11 +134,7 @@
                 <div {...contentProps} class="pane">
                   <header class="pane-head">
                     <h3>{item.label}</h3>
-                    <p class="where">
-                      {item.value === 'machine' || item.value === 'assistant'
-                        ? 'Kept on this computer only. Another computer opening this Library has its own.'
-                        : 'Saved in this Library, so it comes along to every computer that opens it.'}
-                    </p>
+                    {#if scopeOf(item.value)}<p class="where">{scopeOf(item.value)}</p>{/if}
                   </header>
 
                   {#if item.value === 'appearance'}
@@ -355,7 +360,7 @@
                     <dl class="group facts">
                       <div class="row">
                         <dt class="label">Location</dt>
-                        <dd class="path" title={app.library?.path}>{app.library?.path}</dd>
+                        <dd class="path">{app.library?.path}</dd>
                       </div>
                       <div class="row">
                         <dt class="label">Size</dt>
@@ -463,6 +468,8 @@
     grid-row: 1;
     margin: 0;
     padding: var(--space-inset-xl) var(--space-inset-lg) var(--space-stack-md);
+    /* The same line as below it, along the section list. */
+    border-inline-end: 1px solid var(--color-border-subtle);
   }
   .settings {
     display: contents;
@@ -507,6 +514,10 @@
     justify-self: end;
     padding: var(--space-inset-md) var(--space-inset-md) 0;
   }
+  /* Settings scroll under the button. */
+  .close :global(button:not(:hover)) {
+    background: var(--color-surface-raised);
+  }
   .pane {
     grid-column: 2;
     grid-row: 1 / -1;
@@ -518,6 +529,10 @@
     overscroll-behavior-y: none;
     padding: var(--space-inset-xl) var(--space-inset-xl) var(--space-inset-2xl);
     outline: none;
+  }
+  /* The pane scrolls; its blocks never shrink to fit (the reading preview was cut off). */
+  .pane > :global(*) {
+    flex: none;
   }
   .pane[hidden] {
     display: none;
@@ -552,6 +567,11 @@
     gap: var(--space-inline-lg);
     min-height: 56px;
     padding: var(--space-inset-md) var(--space-inset-lg);
+  }
+  /* A button or switch takes only its own width, so the text beside it gets the rest. */
+  .row:has(> .about-actions),
+  .row:has(> :global(.switch)) {
+    grid-template-columns: minmax(0, 1fr) auto;
   }
   .row + .row {
     border-block-start: 1px solid var(--color-border-subtle);
@@ -752,6 +772,12 @@
     color: var(--color-text-default);
     text-align: end;
     user-select: text;
+  }
+  /* A path is there to be read: it wraps instead of losing its end. */
+  .facts .path {
+    overflow: visible;
+    white-space: normal;
+    overflow-wrap: anywhere;
   }
   .facts .row {
     grid-template-columns: auto minmax(0, 1fr);
