@@ -46,16 +46,18 @@
     gap: var(--space-inline-lg);
     padding: var(--toast-padding-block) var(--toast-padding-inline);
     border: 1px solid var(--color-border-default);
-    border-radius: var(--radius-pill);
+    border-radius: var(--radius-card);
     background: var(--color-surface-overlay);
+    overflow-wrap: anywhere;
     box-shadow: var(--shadow-overlay);
     animation: rise var(--motion-duration-base) var(--motion-easing-enter);
   }
   button {
+    flex: none;
     min-block-size: 32px;
     padding-inline: 12px;
     border: 0;
-    border-radius: var(--radius-pill);
+    border-radius: var(--radius-control);
     background: var(--color-accent-subtle);
     color: var(--color-text-accent);
     font: inherit;
