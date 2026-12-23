@@ -178,8 +178,13 @@
     gap: var(--space-stack-md);
     padding-block-start: 0;
   }
-  .medium:not(.with-image) .text {
-    grid-template-rows: auto auto minmax(0, 1fr);
+  /* No picture to round: the radius would only cut the corner off the Feed's icon. */
+  .medium:not(.with-image) {
+    border-radius: 0;
+  }
+  .medium:not(.with-image) .excerpt {
+    -webkit-line-clamp: 6;
+    line-clamp: 6;
   }
   .missing {
     display: inline-flex;
@@ -216,6 +221,10 @@
     -webkit-line-clamp: 3;
     line-clamp: 3;
     hyphens: auto;
+    /* Literata's descenders reach below a 1.2 line box: room for them inside the clip, and none
+       of it in the layout. */
+    padding-block-end: 0.15em;
+    margin-block-end: -0.15em;
   }
   .lead .title {
     font-size: var(--font-size-title-lg);
@@ -230,6 +239,8 @@
     font-size: var(--font-size-title-sm);
   }
   .small .title {
+    /* The last line of its box: the descenders need their room in the layout too. */
+    margin-block-end: 0;
     font-size: var(--font-size-body);
     -webkit-line-clamp: 3;
     line-clamp: 3;
@@ -238,6 +249,8 @@
     color: var(--color-text-muted);
   }
   .excerpt {
+    /* A clamped box must keep its own height: stretched, WebKit paints the lines after the "…". */
+    align-self: start;
     color: var(--color-text-muted);
     font-size: var(--font-size-small);
     line-height: var(--font-line-height-body);

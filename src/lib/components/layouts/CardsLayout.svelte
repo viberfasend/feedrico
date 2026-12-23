@@ -68,7 +68,7 @@
                 <time>{shortDate(article.articleDate)}</time>
               </div>
               <div class="title" title={article.title}>{article.title}</div>
-              <div class="excerpt">{article.excerpt}</div>
+              <div class="excerpt"><div class="lines">{article.excerpt}</div></div>
             </div>
           </button>
         {:else if index < app.total}
@@ -119,7 +119,8 @@
   }
   .body {
     display: grid;
-    align-content: start;
+    /* The title keeps its lines; the excerpt takes what is left of the card's fixed height. */
+    grid-template-rows: auto auto minmax(0, 1fr);
     gap: var(--space-stack-xs);
     padding: var(--space-inset-md);
     min-height: 0;
@@ -167,26 +168,41 @@
     -webkit-box-orient: vertical;
     overflow: hidden;
     hyphens: auto;
+    /* Literata's descenders reach below a 1.2 line box: room for them inside the clip, and none
+       of it in the layout. */
+    padding-block-end: 0.15em;
+    margin-block-end: -0.15em;
   }
   .card:not(.unread) .title {
     color: var(--color-text-muted);
   }
+  /* The excerpt is a size container for its text, so the text knows how many lines fit. */
   .excerpt {
+    container: excerpt / size;
+    min-height: 0;
     color: var(--color-text-muted);
     font-size: var(--font-size-small);
+  }
+  .lines {
     display: -webkit-box;
     -webkit-line-clamp: 2;
     line-clamp: 2;
     -webkit-box-orient: vertical;
+    /* Whole lines only: never half a line, never the tops of the next one. */
+    max-height: round(down, 100cqh, 1lh);
     overflow: hidden;
+  }
+  @container excerpt (height < 2lh) {
+    .lines {
+      -webkit-line-clamp: 1;
+      line-clamp: 1;
+    }
   }
   /* No Lead Image: same total height, all of it text. Title up to 4 lines, excerpt fills the rest. */
   .card.text-card {
     grid-template-rows: 1fr;
   }
   .text-card .body {
-    grid-template-rows: auto auto 1fr;
-    align-content: stretch;
     gap: var(--space-stack-sm);
     padding: var(--space-inset-lg);
   }
@@ -196,8 +212,7 @@
     -webkit-line-clamp: 4;
     line-clamp: 4;
   }
-  .text-card .excerpt {
-    min-height: 0;
+  .text-card .lines {
     -webkit-line-clamp: 8;
     line-clamp: 8;
   }
