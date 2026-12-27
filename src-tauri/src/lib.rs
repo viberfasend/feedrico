@@ -366,6 +366,18 @@ fn move_feed(id: i64, folder_id: Option<i64>, state: State<'_, AppState>) -> Com
 }
 
 #[tauri::command]
+fn move_feeds_to_folder(
+    feed_ids: Vec<i64>,
+    folder_id: Option<i64>,
+    state: State<'_, AppState>,
+) -> CommandResult<()> {
+    with_library(&state, |l| {
+        l.move_feeds_to_folder(&feed_ids, folder_id)?;
+        Ok(())
+    })
+}
+
+#[tauri::command]
 fn delete_folder(
     id: i64,
     unsubscribe_feeds: bool,
@@ -1694,6 +1706,7 @@ pub fn run() {
             rename_feed,
             rename_folder,
             move_feed,
+            move_feeds_to_folder,
             delete_folder,
             unsubscribe,
             unsubscribe_feeds,

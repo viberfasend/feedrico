@@ -125,7 +125,9 @@
     ...(app.brokenFeeds.length
       ? [{ label: `Broken Feeds (${app.brokenFeeds.length})…`, onclick: () => (app.brokenFeedsOpen = true) }]
       : []),
-    { label: 'Library Health…', onclick: () => (app.libraryHealthOpen = true) },
+    ...(app.libraryHealthCount && app.libraryHealthCount > 0
+      ? [{ label: `Library Health (${app.libraryHealthCount})…`, onclick: () => (app.libraryHealthOpen = true) }]
+      : [{ label: 'Library Health…', onclick: () => (app.libraryHealthOpen = true) }]),
     // Assistant entry points exist only with a set-up Assistant (off by default, ADR 0005).
     ...(assist.setup?.disclosureAccepted
       ? [
@@ -176,6 +178,13 @@
         ondragend={() => (dragging = dropTarget = null)}
         onclick={() => app.select({ kind: 'feed', id: feed.id })}
       >
+        {#if editing === null}
+          <span class="drag-handle" aria-label="Drag to move or use menu">
+            <svg width="14" height="14" viewBox="0 0 14 14" fill="none" xmlns="http://www.w3.org/2000/svg">
+              <path d="M2 7h1.5M6 7h1.5M10 7h1.5M2 3h1.5M6 3h1.5M10 3h1.5M2 11h1.5M6 11h1.5M10 11h1.5" stroke="currentColor" stroke-width="1.5"/>
+            </svg>
+          </span>
+        {/if}
         <FeedIcon feedId={feed.id} title={feed.title} favicon={feed.favicon} />
         {#if editing?.kind === 'feed' && editing.id === feed.id}
           <!-- svelte-ignore a11y_autofocus -->
@@ -269,6 +278,7 @@
                 <button
                   class="row folder"
                   class:unread={folder.unread > 0}
+                  class:empty={folder.feeds.length === 0}
                   aria-current={app.isSelected({ kind: 'folder', id: folder.id }) ? 'page' : undefined}
                   class:drop={dropTarget === folder.id}
                   ondragover={(e) => dragOver(e, folder.id)}
@@ -496,6 +506,10 @@
     width: auto;
     font-weight: var(--font-weight-medium);
   }
+  .row.folder.empty {
+    opacity: 0.6;
+    font-style: italic;
+  }
   .title {
     flex: 1;
     min-width: 0;
@@ -522,7 +536,23 @@
   }
   .broken {
     display: inline-flex;
-    color: var(--color-status-warning-text);
+    color: var(--color-text-muted);
+    opacity: 0.7;
+  }
+  .drag-handle {
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    color: var(--color-text-muted);
+    opacity: 0.5;
+    cursor: grab;
+    margin-inline-end: calc(var(--space-inline-sm) / 2);
+  }
+  .drag-handle:hover {
+    opacity: 0.8;
+  }
+  .drag-handle svg {
+    flex: none;
   }
   .folder-row {
     display: flex;

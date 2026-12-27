@@ -4,7 +4,8 @@
   import { SvelteSet } from 'svelte/reactivity';
   import { app } from '../state.svelte';
   import { tokens } from '../tokens/runtime.svelte';
-  import { DEFAULT_STALE_SECONDS, classifyStaleness, type FeedHealth, type EmptyFolder } from '../api';
+  import { api } from '../api';
+  import { DEFAULT_STALE_SECONDS, classifyStaleness, type FeedHealth, type EmptyFolder, type Sidebar } from '../api';
   import Button from '../ui/Button.svelte';
   import Dialog from '../ui/Dialog.svelte';
   import ActionButton from '../ui/ActionButton.svelte';
@@ -22,6 +23,22 @@
 
   // Staleness threshold (configurable, default 6 months)
   let staleThreshold = $state(DEFAULT_STALE_SECONDS);
+
+  // Bulk selection state
+  const selectedFeeds = $state(new SvelteSet<number>());
+  let selectAll = $state(false);
+
+  // Move to folder dialog
+  let showMoveDialog = $state(false);
+  let targetFolderId = $state<number | null>(null);
+  let folderOptions = $state<{ id: number | null; name: string }[]>([]);
+
+  // Bulk move state
+  let showBulkMoveConfirm = $state(false);
+  let bulkMoveFolderId = $state<number | null>(null);
+  const bulkMoveFolderName = $derived(
+    folderOptions.find((f) => f.id === bulkMoveFolderId)?.name ?? 'Root'
+  );
 
   // Load health data when dialog opens
   async function loadHealth() {
@@ -87,6 +104,63 @@
     return 'fresh';
   };
 
+  // Update select all state based on visible feeds
+  $effect(() => {
+    if (visible.length === 0) {
+      selectAll = false;
+    } else {
+      selectAll = visible.every((f) => selectedFeeds.has(f.id));
+    }
+  });
+
+  function toggleSelectAll() {
+    selectAll = !selectAll;
+    for (const feed of visible) {
+      if (selectAll) {
+        selectedFeeds.add(feed.id);
+      } else {
+        selectedFeeds.delete(feed.id);
+      }
+    }
+  }
+
+  function toggleFeed(id: number) {
+    if (selectedFeeds.has(id)) {
+      selectedFeeds.delete(id);
+    } else {
+      selectedFeeds.add(id);
+    }
+  }
+
+  function selectFeed(id: number, shiftKey: boolean, idx: number) {
+    if (shiftKey && visible.length > 0) {
+      // Find the last selected feed index
+      const lastSelectedIdx = visible.findIndex((f) => selectedFeeds.has(f.id));
+      if (lastSelectedIdx !== -1) {
+        const start = Math.min(lastSelectedIdx, idx);
+        const end = Math.max(lastSelectedIdx, idx);
+        const range = visible.slice(start, end + 1);
+        for (const feed of range) {
+          selectedFeeds.add(feed.id);
+        }
+        return;
+      }
+    }
+    toggleFeed(id);
+  }
+
+  const selectedCount = $derived(selectedFeeds.size);
+  const visibleSelectedCount = $derived(visible.filter((f) => selectedFeeds.has(f.id)).length);
+
+  // Load folder options for move dialog
+  async function loadFolderOptions() {
+    const sidebar: Sidebar = await api.sidebar(0);
+    folderOptions = [
+      { id: null, name: 'Root' },
+      ...sidebar.folders.map((f: { id: number; name: string }) => ({ id: f.id, name: f.name })),
+    ];
+  }
+
   async function retry(id: number, title: string) {
     retrying.add(id);
     status = `Retrying ${title}…`;
@@ -102,8 +176,53 @@
     if (!target) return;
     if (await app.unsubscribeFeeds(target.ids)) {
       status = `Unsubscribed from ${target.name}`;
+      selectedFeeds.clear();
       await loadHealth();
     }
+  }
+
+  async function bulkUnsubscribe() {
+    const ids = Array.from(selectedFeeds);
+    if (ids.length === 0) return;
+    const count = ids.length;
+    const firstTitle = feedHealth.find((f) => f.id === ids[0])?.title ?? 'selected Feeds';
+    const name = count === 1 ? firstTitle : `${count} selected Feeds`;
+    confirm = { ids, name };
+  }
+
+  async function bulkMoveToFolder() {
+    await loadFolderOptions();
+    showMoveDialog = true;
+  }
+
+  async function confirmBulkMove() {
+    showMoveDialog = false;
+    if (targetFolderId === null || selectedFeeds.size === 0) return;
+    
+    const ids = Array.from(selectedFeeds);
+    const count = ids.length;
+    const folderName = folderOptions.find((f) => f.id === targetFolderId)?.name ?? 'Root';
+    bulkMoveFolderId = targetFolderId;
+    showBulkMoveConfirm = true;
+  }
+
+  async function executeBulkMove() {
+    showBulkMoveConfirm = false;
+    if (bulkMoveFolderId === null || selectedFeeds.size === 0) return;
+    
+    const ids = Array.from(selectedFeeds);
+    
+    status = `Moving ${ids.length} Feed${ids.length === 1 ? '' : 's'} to ${bulkMoveFolderName}…`;
+    try {
+      await api.moveFeedsToFolder(ids, bulkMoveFolderId);
+      status = `Moved ${ids.length} Feed${ids.length === 1 ? '' : 's'} to ${bulkMoveFolderName}`;
+      selectedFeeds.clear();
+      await loadHealth();
+    } catch (e) {
+      app.notify(`Failed to move Feeds: ${e}`);
+      status = '';
+    }
+    bulkMoveFolderId = null;
   }
 
   /** Removes all empty Folders. No Feeds are touched; the toast's Undo restores the Folders. */
@@ -135,13 +254,9 @@
     await removeEmptyFolders();
   }
 
-  // Nothing left to show: close
-  $effect(() => {
-    if (app.libraryHealthOpen && !loading && allFeeds.length === 0 && emptyFolders.length === 0) {
-      app.libraryHealthOpen = false;
-      app.notify('Library is healthy');
-    }
-  });
+  // Note: Unlike the original implementation, we don't auto-close the dialog when it becomes
+  // empty. The user can manually close it. This keeps the behavior consistent with
+  // BrokenFeeds.svelte and allows the "Your Library is healthy!" message to be shown.
 
   // Cancel takes focus when a confirmation appears
   let confirmBox = $state<HTMLDivElement>();
@@ -162,6 +277,17 @@
     </p>
 
     {#if allFeeds.length > 0}
+      {#if selectedCount > 0}
+        <div class="bulk-actions">
+          <span class="selection-count">{selectedCount} selected</span>
+          <Button variant="ghost" onclick={() => void bulkUnsubscribe()} disabled={selectedCount === 0}>
+            Unsubscribe…
+          </Button>
+          <Button variant="ghost" onclick={() => void bulkMoveToFolder()} disabled={selectedCount === 0}>
+            Move to Folder…
+          </Button>
+        </div>
+      {/if}
       <div
         class="list"
         role="list"
@@ -169,16 +295,59 @@
         bind:clientHeight={viewHeight}
         onscroll={(e) => (scrollTop = (e.currentTarget as HTMLDivElement).scrollTop)}
       >
+        <div class="header-row">
+          <label class="checkbox-cell">
+            <input
+              type="checkbox"
+              bind:checked={selectAll}
+              onclick={(e: MouseEvent) => {
+                e.preventDefault();
+                toggleSelectAll();
+              }}
+              aria-label={`Select all ${allFeeds.length} feeds`}
+            />
+          </label>
+          <div class="text">Feed</div>
+          <div class="row-actions">Actions</div>
+        </div>
         <div class="spacer" style:height="{allFeeds.length * rowHeight}px">
           {#each visible as feed, i (feed.id)}
+            {@const isSelected = selectedFeeds.has(feed.id)}
             <div
               class="row"
+              class:selected={isSelected}
               role="listitem"
               aria-setsize={allFeeds.length}
               aria-posinset={first + i + 1}
+              tabindex={-1}
               style:height="{rowHeight}px"
-              style:transform="translateY({(first + i) * rowHeight}px)"
+              style:transform="translateY({(first + i + 1) * rowHeight}px)"
+              onclick={(e) => {
+                if ((e.target as HTMLElement).classList.contains('row-actions') ||
+                    (e.target as HTMLElement).closest('.row-actions')) {
+                  return;
+                }
+                selectFeed(feed.id, (e as MouseEvent).shiftKey, i);
+              }}
+              onkeydown={(e) => {
+                if (e.key === 'Enter' || e.key === ' ') {
+                  e.preventDefault();
+                  selectFeed(feed.id, e.shiftKey, i);
+                }
+              }}
             >
+              <label class="checkbox-cell">
+                <input
+                  type="checkbox"
+                  checked={isSelected}
+                  onclick={(e: MouseEvent) => e.stopPropagation()}
+                  onchange={(e: Event) => {
+                    e.stopPropagation();
+                    toggleFeed(feed.id);
+                  }}
+                  aria-label={`Select ${feed.title}`}
+                />
+              </label>
               <FeedIcon feedId={feed.id} title={feed.title} favicon={feed.favicon} />
               <div class="text">
                 <div class="title" title={feed.title}>{feed.title}</div>
@@ -204,7 +373,10 @@
                     label="Open website"
                     ariaLabel={`Open the website of ${feed.title}`}
                     labelMode="never"
-                    onclick={() => app.openExternal(feed.siteUrl!)}
+                    onclick={(e) => {
+                      e.stopPropagation();
+                      app.openExternal(feed.siteUrl!);
+                    }}
                   />
                 {/if}
                 <ActionButton
@@ -212,7 +384,10 @@
                   label="Retry"
                   ariaLabel={retrying.has(feed.id) ? `Retrying ${feed.title}` : `Retry ${feed.title} now`}
                   disabled={retrying.has(feed.id)}
-                  onclick={() => void retry(feed.id, feed.title)}
+                  onclick={(e) => {
+                    e.stopPropagation();
+                    void retry(feed.id, feed.title);
+                  }}
                 />
                 <ActionButton
                   icon="close"
@@ -220,7 +395,10 @@
                   ariaLabel={`Unsubscribe from ${feed.title}`}
                   tooltip="Unsubscribe…"
                   variant="danger"
-                  onclick={() => (confirm = { ids: [feed.id], name: feed.title })}
+                  onclick={(e) => {
+                    e.stopPropagation();
+                    confirm = { ids: [feed.id], name: feed.title };
+                  }}
                 />
               </div>
             </div>
@@ -243,7 +421,45 @@
     <p class="sr-only" role="status">{status}</p>
   {/if}
 
-  {#if confirm}
+  {#if showMoveDialog}
+    <div class="confirm" role="dialog" aria-label="Move to Folder" bind:this={folderConfirmBox}>
+      <p>Move {selectedCount} selected Feed{selectedCount === 1 ? '' : 's'} to which Folder?</p>
+      <div class="select-container">
+        <select
+          bind:value={targetFolderId}
+          class="folder-select"
+          aria-label="Select target Folder"
+          onchange={(e) => {
+            const val = (e.currentTarget as HTMLSelectElement).value;
+            bulkMoveFolderId = val === '' ? null : Number(val);
+          }}
+        >
+          <option value="">Select a Folder…</option>
+          {#each folderOptions as opt (opt.id)}
+            <option value={opt.id ?? ''}>{opt.name}</option>
+          {/each}
+        </select>
+      </div>
+      <div class="actions">
+        <Button onclick={() => (showMoveDialog = false)}>Cancel</Button>
+        <Button variant="primary" onclick={() => void confirmBulkMove()} disabled={targetFolderId === null}>
+          Move to Folder
+        </Button>
+      </div>
+    </div>
+  {:else if showBulkMoveConfirm}
+    <div class="confirm" role="group" aria-label="Confirm bulk move" bind:this={confirmBox}>
+      <p>
+        Move {selectedCount} selected Feed{selectedCount === 1 ? '' : 's'} to Folder "{bulkMoveFolderName}"?
+      </p>
+      <div class="actions">
+        <Button onclick={() => (showBulkMoveConfirm = false, bulkMoveFolderId = null)}>Cancel</Button>
+        <Button variant="primary" onclick={() => void executeBulkMove()}>
+          Move {selectedCount} Feed{selectedCount === 1 ? '' : 's'}
+        </Button>
+      </div>
+    </div>
+  {:else if confirm}
     {@const count = confirm.ids.length}
     <div class="confirm" role="group" aria-label="Confirm unsubscribe" bind:this={confirmBox}>
       <p>
@@ -251,7 +467,7 @@
         images are removed from this Library. This can't be undone.
       </p>
       <div class="actions">
-        <Button onclick={() => (confirm = null)}>Cancel</Button>
+        <Button onclick={() => (confirm = null, selectedFeeds.clear())}>Cancel</Button>
         <Button variant="primary" onclick={() => void unsubscribe()}>
           Unsubscribe from {count === 1 ? confirm.name : feedsLabel(count)}
         </Button>
@@ -374,11 +590,81 @@
   .confirm p {
     margin: var(--space-stack-md) 0;
   }
+  .select-container {
+    margin-block: var(--space-stack-sm);
+  }
+  .folder-select {
+    width: 100%;
+    max-width: 300px;
+    height: var(--input-height);
+    padding-inline: var(--input-padding-inline);
+    border: 1px solid var(--color-border-default);
+    border-radius: var(--radius-control);
+    background: var(--color-surface-raised);
+    color: var(--color-text-default);
+    font: inherit;
+    cursor: pointer;
+  }
+  .folder-select:focus-visible {
+    outline: var(--focus-ring-width) solid var(--color-border-focus);
+    outline-offset: var(--focus-ring-offset);
+  }
   .actions {
     display: flex;
     flex-wrap: wrap;
     justify-content: flex-end;
     gap: var(--space-inline-sm);
     margin-block-start: var(--space-stack-md);
+  }
+  .bulk-actions {
+    display: flex;
+    align-items: center;
+    gap: var(--space-inline-sm);
+    padding: var(--space-inset-sm);
+    background: var(--color-surface-subtle);
+    border-block-end: 1px solid var(--color-border-subtle);
+    margin-block-end: var(--space-stack-sm);
+  }
+  .selection-count {
+    color: var(--color-text-muted);
+    font-size: var(--font-size-caption);
+  }
+  .header-row {
+    position: absolute;
+    inset-inline: 0;
+    display: flex;
+    align-items: center;
+    gap: var(--space-inline-sm);
+    height: var(--library-health-row-height);
+    padding-inline: var(--space-inset-sm);
+    background: var(--color-surface-raised);
+    border-block-end: 1px solid var(--color-border-subtle);
+    font-weight: var(--font-weight-medium);
+    color: var(--color-text-muted);
+    font-size: var(--font-size-caption);
+    z-index: var(--layer-header);
+  }
+  .checkbox-cell {
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    width: var(--library-health-checkbox-width, 40px);
+    flex: none;
+    cursor: pointer;
+  }
+  .checkbox-cell input[type='checkbox'] {
+    width: var(--space-unit);
+    height: var(--space-unit);
+    accent-color: var(--color-accent-default);
+    cursor: pointer;
+  }
+  .row {
+    cursor: pointer;
+  }
+  .row:hover {
+    background: var(--color-surface-hover);
+  }
+  .row.selected {
+    background: var(--color-surface-selected);
   }
 </style>

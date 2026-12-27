@@ -77,6 +77,8 @@ export class AppState {
       ...sidebar.feeds.map((feed) => ({ feed, folder: null })),
     ].filter(({ feed }) => feed.lastError !== null);
   });
+  /** Library Health count: stale Feeds + empty Folders (issue #153). */
+  libraryHealthCount = $state<number | null>(null);
   library = $state<LibraryInfo | null>(null);
   defaultPath = $state('');
   recent = $state<string[]>([]);
@@ -221,6 +223,7 @@ export class AppState {
     this.applySettings();
     await this.migrateStoredTheme();
     await this.loadSidebar();
+    await this.updateHealthCount();
     this.selection = await this.restoredSelection();
     await this.resetList();
     this.maybeRefreshFerricoStatus();
@@ -474,10 +477,24 @@ export class AppState {
     return await api.emptyFolders();
   }
 
+  /** Updates the cached Library health count (stale Feeds + empty Folders). */
+  async updateHealthCount() {
+    try {
+      const [feeds, folders] = await Promise.all([
+        this.feedHealth(),
+        this.emptyFolders(),
+      ]);
+      this.libraryHealthCount = feeds.length + folders.length;
+    } catch (e) {
+      this.libraryHealthCount = null;
+    }
+  }
+
   /** Removes all empty Folders; the Sidebar reloads. Returns what was removed, for the undo. */
   async removeEmptyFolders() {
     const removed = await api.removeEmptyFolders();
     await this.loadSidebar();
+    await this.updateHealthCount();
     return removed;
   }
 
@@ -485,6 +502,7 @@ export class AppState {
   async undoRemoveEmptyFolders(removed: RemovedFolder[]) {
     await api.undoRemoveEmptyFolders(removed);
     await this.loadSidebar();
+    await this.updateHealthCount();
   }
 
   async exportOpml(path: string) {
