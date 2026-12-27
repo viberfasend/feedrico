@@ -15,7 +15,7 @@ PATH=/snap/bin:$PATH cargo clippy --workspace --all-targets -- -D warnings
 PATH=/snap/bin:$PATH cargo test --workspace
 ```
 
-All four before every commit (see `CLAUDE.md`).
+All four before every commit (see `AGENTS.md`).
 
 ## Coverage locally
 
