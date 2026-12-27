@@ -302,6 +302,32 @@ impl Library {
         found(changed)
     }
 
+    /// Moves multiple Feeds to a Folder. This is a bulk version of `move_feed`.
+    /// Returns the number of Feeds actually moved.
+    pub fn move_feeds_to_folder(&self, feed_ids: &[i64], folder_id: Option<i64>) -> Result<usize> {
+        if let Some(id) = folder_id {
+            let exists: bool = self.conn().query_row(
+                "SELECT EXISTS(SELECT 1 FROM folder WHERE id = ?1)",
+                [id],
+                |r| r.get(0),
+            )?;
+            if !exists {
+                return Err(Error::NotFound);
+            }
+        }
+        let tx = self.conn().unchecked_transaction()?;
+        let mut count = 0;
+        for &feed_id in feed_ids {
+            let changed: usize = tx.execute(
+                "UPDATE feed SET folder_id = ?2 WHERE id = ?1",
+                params![feed_id, folder_id],
+            )?;
+            count += changed;
+        }
+        tx.commit()?;
+        Ok(count)
+    }
+
     /// The Feeds among `ids` that are at the top level (in no Folder), in the order of `ids`.
     /// Unknown ids and Feeds already in a Folder are left out.
     pub fn top_level_feeds(&self, ids: &[i64]) -> Result<Vec<UnsortedFeed>> {

@@ -8,6 +8,8 @@
   //   exactly one Feed, which the user can change, so the count is what would go, not what is listed.
   // - Empty Folders: Folders without Feeds. Removing them never touches a Feed and can be undone.
   // Feed actions (Open website, Retry, Unsubscribe) work on Feeds only. Listing makes no requests.
+  // The stale and No-Articles tabs also offer checkboxes: the footer then unsubscribes from the
+  // selected Feeds or moves them to a Folder, each with a count-naming confirmation (#200).
   // The frame never moves: title, tabs and footer keep their place while loading, on every tab,
   // while confirming and after a reload. Only the panel's list scrolls.
   import { app } from '../state.svelte';
@@ -94,6 +96,27 @@
   let confirm = $state<{ feeds: FeedHealth[]; keep?: FeedHealth } | null>(null);
   let removing = $state(false);
 
+  // Bulk selection (#200): checkboxes on the Feed rows of the stale and zero tabs. The footer
+  // then acts on the selection: unsubscribe, or move to a Folder.
+  const selected = new SvelteSet<number>();
+  /** The Feeds of the open tab: what the checkboxes and the select-all act on. */
+  const tabFeeds = $derived(tab === 'stale' ? staleFeeds : tab === 'zero' ? zeroFeeds : []);
+  const selectedOfTab = $derived(tabFeeds.filter((f) => selected.has(f.id)));
+  const selectedCount = $derived(selectedOfTab.length);
+  const allSelected = $derived(tabFeeds.length > 0 && selectedCount === tabFeeds.length);
+
+  function toggleFeed(id: number) {
+    if (selected.has(id)) selected.delete(id);
+    else selected.add(id);
+  }
+
+  function toggleSelectAll() {
+    for (const f of tabFeeds) {
+      if (allSelected) selected.delete(f.id);
+      else selected.add(f.id);
+    }
+  }
+
   // Which Feed of a duplicate group stays: the user's choice, else the first (the core sorts the
   // best one to keep first). Kept by Feed id, so a choice survives a reload.
   const chosen = new SvelteSet<number>();
@@ -136,22 +159,69 @@
     removing = true;
     if (await app.unsubscribeFeeds(feeds.map((f) => f.id))) {
       app.notify(`Unsubscribed from ${nameOf(feeds)}${keep ? `, kept ${keep.title}` : ''}`);
+      selected.clear();
       await load();
+      void app.updateHealthCount(); // the Library menu's badge follows
     }
     removing = false;
     await closeConfirm();
   }
 
-  // Another tab is another question.
+  // Bulk move to a Folder (#200): the question names the count and asks for the target Folder.
+  let moving = $state<number[] | null>(null);
+  let moveFolderId = $state<number | null>(null);
+  const folderOptions = $derived([
+    { value: '', label: 'No Folder (top level)' },
+    ...(app.sidebar?.folders ?? []).map((f) => ({ value: String(f.id), label: f.name })),
+  ]);
+  const moveFolderName = $derived(
+    moveFolderId === null
+      ? 'the top level'
+      : (app.sidebar?.folders.find((f) => f.id === moveFolderId)?.name ?? 'the top level'),
+  );
+
+  function askMove(event: MouseEvent, ids: number[]) {
+    askedBy = event.currentTarget as HTMLElement | null;
+    moving = ids;
+    moveFolderId = null;
+  }
+
+  async function closeMove() {
+    moving = null;
+    await tick(); // the list is inert until then
+    if (askedBy?.isConnected) askedBy.focus();
+    else panel?.focus();
+    askedBy = null;
+  }
+
+  async function moveSelected() {
+    if (!moving || removing) return;
+    removing = true;
+    const ids = moving;
+    // Read the name now: the reload inside the move replaces the Sidebar, and with it the name.
+    const targetName = moveFolderName;
+    if (await app.moveFeedsToFolder(ids, moveFolderId)) {
+      app.notify(`Moved ${feedsLabel(ids.length)} to ${targetName}`);
+      selected.clear();
+      await load();
+      void app.updateHealthCount(); // the Library menu's badge follows
+    }
+    removing = false;
+    await closeMove();
+  }
+
+  // Another tab is another question, another selection.
   $effect(() => {
     void tab;
     confirm = null;
+    moving = null;
+    selected.clear();
   });
 
   function onEscapeKeydown(event: KeyboardEvent) {
-    if (!confirm) return;
+    if (!confirm && !moving) return;
     event.preventDefault(); // cancels the question, not the dialog
-    if (!removing) void closeConfirm();
+    if (!removing) void (confirm ? closeConfirm() : closeMove());
   }
 
   async function removeFolders() {
@@ -169,6 +239,14 @@
 
 {#snippet feedRow(feed: FeedHealth, about: string, fact?: [string, string])}
   <div class="row">
+    <label class="pick">
+      <input
+        type="checkbox"
+        checked={selected.has(feed.id)}
+        onchange={() => toggleFeed(feed.id)}
+        aria-label={`Select ${feed.title}`}
+      />
+    </label>
     <FeedIcon feedId={feed.id} title={feed.title} favicon={feed.favicon} />
     <div class="text">
       <div class="title" title={feed.title}>{feed.title}</div>
@@ -315,6 +393,39 @@
   </div>
 {/snippet}
 
+{#snippet moveQuestion(ids: number[])}
+  <div
+    class="confirm"
+    role="group"
+    aria-label="Confirm move to Folder"
+    aria-describedby="health-question health-consequence"
+    bind:this={confirmBox}
+  >
+    <div id="health-question">
+      <p class="question">Move {feedsLabel(ids.length)} to which Folder?</p>
+      <label class="threshold">
+        <span>Target</span>
+        <Select
+          label="Target Folder"
+          value={moveFolderId === null ? '' : String(moveFolderId)}
+          options={folderOptions}
+          onchange={(v) => (moveFolderId = v === '' ? null : Number(v))}
+        />
+      </label>
+    </div>
+    <p id="health-consequence">
+      Their Articles and Starred Articles stay; only the Folder changes. Moving to the top level
+      takes them out of every Folder.
+    </p>
+    <div class="confirm-actions">
+      <Button onclick={() => void closeMove()}>Cancel</Button>
+      <Button variant="primary" onclick={() => void moveSelected()}>
+        {removing ? 'Moving…' : `Move ${feedsLabel(ids.length)} to ${moveFolderName}`}
+      </Button>
+    </div>
+  </div>
+{/snippet}
+
 <Dialog bind:open={app.libraryHealthOpen} {onEscapeKeydown} title="Library Health" class="library-health-dialog">
   <p class="intro">
     {tidy
@@ -335,8 +446,19 @@
     {#snippet children(value: string)}
       {#if value === tab}
         <div class="panel" tabindex="-1" bind:this={panel}>
-          <div class="panel-content" inert={confirm !== null}>
+          <div class="panel-content" inert={confirm !== null || moving !== null}>
             <div class="panel-head">
+              {#if value === 'stale' || value === 'zero'}
+                <label class="pick select-all">
+                  <input
+                    type="checkbox"
+                    checked={allSelected}
+                    onchange={() => toggleSelectAll()}
+                    aria-label={`Select all ${tabFeeds.length} Feeds`}
+                  />
+                  <span>All</span>
+                </label>
+              {/if}
               {#if value === 'stale'}
                 <label class="threshold">
                   <span>No new Article for more than</span>
@@ -416,6 +538,8 @@
           </div>
           {#if confirm}
             {@render question(confirm)}
+          {:else if moving}
+            {@render moveQuestion(moving)}
           {/if}
         </div>
       {/if}
@@ -426,14 +550,20 @@
   <div class="footer">
     {#if !loaded}
       <!-- nothing to act on yet -->
-    {:else if tab === 'stale' && staleFeeds.length > 1}
-      <Button variant="danger" disabled={confirm !== null} onclick={(e) => ask(e, staleFeeds)}>
-        Unsubscribe from all {staleFeeds.length}…
-      </Button>
-    {:else if tab === 'zero' && zeroFeeds.length > 1}
-      <Button variant="danger" disabled={confirm !== null} onclick={(e) => ask(e, zeroFeeds)}>
-        Unsubscribe from all {zeroFeeds.length}…
-      </Button>
+    {:else if (tab === 'stale' || tab === 'zero') && tabFeeds.length > 0}
+      {#if selectedCount > 0}
+        <span class="selection-count">{selectedCount} selected</span>
+        <Button variant="danger" disabled={confirm !== null || moving !== null} onclick={(e) => ask(e, selectedOfTab)}>
+          Unsubscribe…
+        </Button>
+        <Button disabled={confirm !== null || moving !== null} onclick={(e) => askMove(e, selectedOfTab.map((f) => f.id))}>
+          Move to Folder…
+        </Button>
+      {:else if tabFeeds.length > 1}
+        <Button variant="danger" disabled={confirm !== null || moving !== null} onclick={(e) => ask(e, tabFeeds)}>
+          Unsubscribe from all {tabFeeds.length}…
+        </Button>
+      {/if}
     {:else if tab === 'duplicates' && duplicateGroups.length}
       <p>Keeping one Feed per group removes {duplicateCount}.</p>
     {:else if tab === 'folders' && emptyFolders.length}
@@ -547,6 +677,21 @@
   }
   .row-actions.vacant {
     inline-size: var(--action-size);
+  }
+  /* The bulk-selection checkbox; the theme colours native checkboxes (app.css). */
+  .pick {
+    flex: none;
+    display: flex;
+    align-items: center;
+    cursor: pointer;
+  }
+  .select-all {
+    gap: var(--space-inline-xs);
+    color: var(--color-text-muted);
+    font-size: var(--font-size-caption);
+  }
+  .selection-count {
+    color: var(--color-text-muted);
   }
 
   .group {

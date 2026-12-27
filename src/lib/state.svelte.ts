@@ -6,6 +6,7 @@
 import { open, save } from '@tauri-apps/plugin-dialog';
 import {
   api,
+  classifyStaleness,
   isCommandError,
   LAYOUTS,
   todaySince,
@@ -67,6 +68,8 @@ export class AppState {
   brokenFeedsOpen = $state(false);
   /** The Library Health dialog (issue #153). */
   libraryHealthOpen = $state(false);
+  /** Menu badge count: Feeds and empty Folders the Library Health dialog would list (#153). */
+  libraryHealthCount = $state<number | null>(null);
   /** Broken Feeds with the name of their Folder, in sidebar order (spec: "Broken Feeds"). */
   brokenFeeds = $derived.by(() => {
     const sidebar = this.sidebar;
@@ -220,6 +223,7 @@ export class AppState {
     this.applySettings();
     await this.migrateStoredTheme();
     await this.loadSidebar();
+    await this.updateHealthCount();
     this.selection = await this.restoredSelection();
     await this.resetList();
     this.maybeRefreshFerricoStatus();
@@ -478,6 +482,17 @@ export class AppState {
     return api.emptyFolders();
   }
 
+  /** Updates the cached Library Health count: stale or empty Feeds + empty Folders (#153). */
+  async updateHealthCount() {
+    try {
+      const [feeds, folders] = await Promise.all([this.feedHealth(), this.emptyFolders()]);
+      this.libraryHealthCount =
+        feeds.filter((f) => classifyStaleness(f) !== 'fresh').length + folders.length;
+    } catch {
+      this.libraryHealthCount = null;
+    }
+  }
+
   /**
    * Removes every empty Folder in one step, with an Undo toast. Feeds are never touched.
    * `after` runs after the removal and after an undo, so a dialog can reload.
@@ -486,6 +501,7 @@ export class AppState {
     try {
       const removed = await api.removeEmptyFolders();
       await this.loadSidebar();
+      await this.updateHealthCount();
       await after?.();
       if (removed.length === 0) return;
       this.notify(`Removed ${removed.length === 1 ? '1 empty Folder' : `${removed.length} empty Folders`}`, {
@@ -495,6 +511,7 @@ export class AppState {
             () => api.restoreFolders(removed),
             async () => {
               await after?.();
+              await this.updateHealthCount();
               this.notify(removed.length === 1 ? 'Folder restored' : 'Folders restored');
             },
           ),
@@ -502,6 +519,14 @@ export class AppState {
     } catch (e) {
       this.notify(`Couldn’t remove empty Folders: ${errorMessage(e)}`);
     }
+  }
+
+  /** Moves several Feeds to a Folder at once (Library Health bulk move); the Sidebar reloads. */
+  moveFeedsToFolder(feedIds: number[], folderId: number | null) {
+    return this.manage(
+      () => api.moveFeedsToFolder(feedIds, folderId),
+      () => this.updateHealthCount(),
+    );
   }
 
   async exportOpml(path: string) {

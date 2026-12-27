@@ -59,6 +59,7 @@ const mockApi = {
   removeEmptyFolders: vi.fn(async () => folders()),
   restoreFolders: vi.fn(async (_f: EmptyFolder[]) => {}),
   unsubscribeFeeds: vi.fn(async (ids: number[]) => ids.length),
+  moveFeedsToFolder: vi.fn(async (_ids: number[], _folderId: number | null) => {}),
   retryFeed: vi.fn(async (_id: number) => ({ error: null as string | null, newArticles: 0 })),
   openExternal: vi.fn(async (_url: string) => {}),
 };
@@ -484,5 +485,130 @@ describe('Library Health: the frame stays put', () => {
     button('Try again')!.click();
     await flush();
     expect(text()).toContain('Old Blog');
+  });
+});
+
+describe('Library Health: bulk selection and move-to (#200)', () => {
+  const twoStale = (): FeedHealth[] => [
+    health(2, 'Old Blog', { newestArticleDate: now - 400 * DAY }),
+    health(4, 'Older Blog', { newestArticleDate: now - 500 * DAY }),
+  ];
+  const checkboxes = () => [
+    ...document.querySelectorAll<HTMLInputElement>('.library-health-dialog input[type="checkbox"]'),
+  ];
+  const feedCheckbox = (title: string) =>
+    checkboxes().find((c) => c.getAttribute('aria-label') === `Select ${title}`)!;
+
+  it('selects Feeds with checkboxes and offers bulk actions naming the count', async () => {
+    mockApi.feedHealth.mockResolvedValueOnce([...twoStale(), health(1, 'Fresh Feed')]);
+    await openDialog();
+    // One select-all in the panel head plus one checkbox per stale row.
+    expect(checkboxes().length).toBe(3);
+    feedCheckbox('Old Blog').click();
+    feedCheckbox('Older Blog').click();
+    await flush();
+    expect(text()).toContain('2 selected');
+    expect(button('Unsubscribe…')).toBeDefined();
+    expect(button('Move to Folder…')).toBeDefined();
+  });
+
+  it('select-all checks every Feed of the tab', async () => {
+    mockApi.feedHealth.mockResolvedValueOnce([...twoStale(), health(1, 'Fresh Feed')]);
+    await openDialog();
+    const all = checkboxes().find((c) => c.getAttribute('aria-label')?.startsWith('Select all'))!;
+    expect(all).toBeDefined();
+    all.click();
+    await flush();
+    expect(text()).toContain('2 selected');
+    expect(feedCheckbox('Old Blog').checked).toBe(true);
+    expect(feedCheckbox('Older Blog').checked).toBe(true);
+  });
+
+  it('unsubscribes from the selected Feeds after naming the count', async () => {
+    mockApi.feedHealth.mockResolvedValueOnce([...twoStale(), health(1, 'Fresh Feed')]);
+    await openDialog();
+    feedCheckbox('Old Blog').click();
+    feedCheckbox('Older Blog').click();
+    await flush();
+    button('Unsubscribe…')!.click();
+    await flush();
+    expect(text()).toContain('Unsubscribe from 2 Feeds?');
+    confirmButton().click();
+    await flush();
+    expect(mockApi.unsubscribeFeeds).toHaveBeenCalledWith([2, 4]);
+    expect(toasts()).toContain('Unsubscribed from 2 Feeds');
+  });
+
+  it('moves the selected Feeds to the chosen Folder after naming the count', async () => {
+    mockApi.feedHealth.mockResolvedValueOnce([...twoStale(), health(1, 'Fresh Feed')]);
+    await openDialog();
+    app.sidebar = { ...emptySidebar(), folders: [{ id: 9, name: 'Tech', unread: 0, feeds: [] }] };
+    feedCheckbox('Old Blog').click();
+    feedCheckbox('Older Blog').click();
+    await flush();
+    button('Move to Folder…')!.click();
+    await flush();
+    expect(text()).toContain('Move 2 Feeds to which Folder?');
+    const select = document.querySelector<HTMLSelectElement>('.library-health-dialog .confirm select')!;
+    select.value = '9';
+    select.dispatchEvent(new Event('change', { bubbles: true }));
+    await flush();
+    const moveButton = [...document.querySelectorAll<HTMLButtonElement>('.library-health-dialog .confirm button')].at(-1)!;
+    expect(moveButton.textContent).toContain('Move 2 Feeds to Tech');
+    moveButton.click();
+    await flush();
+    expect(mockApi.moveFeedsToFolder).toHaveBeenCalledWith([2, 4], 9);
+    expect(toasts()).toContain('Moved 2 Feeds to Tech');
+  });
+
+  it('moves the selected Feeds to the top level when no Folder is chosen', async () => {
+    mockApi.feedHealth.mockResolvedValueOnce([...twoStale(), health(1, 'Fresh Feed')]);
+    await openDialog();
+    feedCheckbox('Old Blog').click();
+    await flush();
+    button('Move to Folder…')!.click();
+    await flush();
+    const moveButton = [...document.querySelectorAll<HTMLButtonElement>('.library-health-dialog .confirm button')].at(-1)!;
+    expect(moveButton.textContent).toContain('Move 1 Feed to the top level');
+    moveButton.click();
+    await flush();
+    expect(mockApi.moveFeedsToFolder).toHaveBeenCalledWith([2], null);
+  });
+});
+
+describe('Library Health menu entry count (#200)', () => {
+  async function healthMenuEntry() {
+    const trigger = [...document.querySelectorAll<HTMLButtonElement>('button')].find((b) =>
+      b.getAttribute('aria-label')?.startsWith('Library:'),
+    );
+    expect(trigger, 'Library menu trigger').toBeDefined();
+    trigger!.click();
+    await flush();
+    const menu = document.querySelector('[role="menu"]');
+    expect(menu, 'menu open').not.toBeNull();
+    return [...menu!.querySelectorAll('[role="menuitem"]')].find((i) =>
+      i.textContent?.includes('Library Health'),
+    );
+  }
+
+  it('shows the count of stale or empty Feeds plus empty Folders in the Library menu', async () => {
+    mockApi.feedHealth.mockResolvedValue(feeds());
+    mockApi.emptyFolders.mockResolvedValue(folders());
+    await openDialog();
+    await app.updateHealthCount();
+    await flush();
+    // Old Blog is stale, Silent Podcast has no Articles, Fresh Feed is fresh: 2 Feeds + 2 Folders.
+    const entry = await healthMenuEntry();
+    expect(entry?.textContent).toMatch(/Library Health \(4\)…/);
+  });
+
+  it('shows no count when the Library is healthy', async () => {
+    mockApi.feedHealth.mockResolvedValue([health(1, 'Fresh Feed')]);
+    mockApi.emptyFolders.mockResolvedValue([]);
+    await openDialog();
+    await app.updateHealthCount();
+    await flush();
+    const entry = await healthMenuEntry();
+    expect(entry?.textContent?.trim()).toBe('Library Health…');
   });
 });

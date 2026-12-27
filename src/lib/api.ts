@@ -421,6 +421,9 @@ export const api = {
     invoke<AppliedMoves>('apply_folder_moves', { moves, scopeFolderId }),
   /** Undo for applyFolderMoves: puts each Feed back and removes Folders left empty. */
   undoFolderMoves: (applied: AppliedMoves) => invoke<void>('undo_folder_moves', { applied }),
+  /** Move multiple Feeds to a Folder at once. */
+  moveFeedsToFolder: (feedIds: number[], folderId: number | null) =>
+    invoke<void>('move_feeds_to_folder', { feedIds, folderId }),
   /** Fetches one Feed now, ignoring its backoff. */
   retryFeed: (id: number) => invoke<RetryOutcome>('retry_feed', { id }),
   /** Get health information for all Feeds. */
