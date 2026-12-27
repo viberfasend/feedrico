@@ -3,6 +3,7 @@
   // of proposed moves with per-Feed accept/reject and accept/reject all, progress while the
   // batches run, Stop, and Apply as one undoable step (the toast's Undo). Keyboard operable:
   // every control is a native checkbox or button; the Dialog returns focus on close.
+  // The dialog keeps one height in every phase: the list (or its placeholder) takes the slack.
   import { assist, describeError } from '../assistant-state.svelte';
   import { BATCH_SIZE, folderSuggestions } from '../folder-suggestions.svelte';
   import Button from '../ui/Button.svelte';
@@ -60,13 +61,20 @@
               <span class="feed" title={p.feedTitle}>{p.feedTitle}</span>
               <Icon name="chevron" size={12} />
               <span class="folder">
-                {p.folder}
+                <span class="folder-name" title={p.folder}>{p.folder}</span>
                 {#if p.isNewFolder}<span class="new">new Folder</span>{/if}
               </span>
             </label>
           </li>
         {/each}
       </ul>
+    {:else if s.phase === 'running'}
+      <!-- Holds the place of the rows. Static on purpose: calm, and nothing to reduce. -->
+      <div class="placeholder" aria-hidden="true">
+        {#each [30, 38, 26, 34] as width (width)}
+          <span class="ghost-row"><span style:width="{width}%"></span><span style:width="{54 - width}%"></span></span>
+        {/each}
+      </div>
     {:else if s.phase === 'done' || s.phase === 'stopped'}
       <p class="empty">No suggestions — the Feeds stay where they are.</p>
     {/if}
@@ -97,6 +105,12 @@
 {/if}
 
 <style>
+  :global(div.dialog.folder-suggestions-dialog) {
+    display: flex;
+    flex-direction: column;
+    width: min(var(--dialog-wide-width), calc(100vw - 2rem));
+    height: min(var(--dialog-list-height), calc(100vh - 2rem));
+  }
   .label {
     margin: 0 0 var(--space-stack-sm);
     color: var(--color-text-muted);
@@ -106,6 +120,19 @@
     margin: 0 0 var(--space-stack-sm);
     color: var(--color-text-muted);
     font-size: var(--font-size-small);
+  }
+  /* No list to show: the message sits in the middle of its place. */
+  .empty,
+  .error:not(:has(+ .toolbar)) {
+    flex: 1;
+    display: grid;
+    align-content: center;
+    justify-items: center;
+    padding-inline: var(--space-inset-xl);
+    text-align: center;
+  }
+  .error {
+    margin: 0 0 var(--space-stack-sm);
   }
   .error .what {
     margin: 0;
@@ -128,18 +155,43 @@
     color: var(--color-text-muted);
     font-size: var(--font-size-caption);
   }
-  .moves {
-    list-style: none;
+  .moves,
+  .placeholder {
+    flex: 1;
+    min-height: 0;
     margin: 0 0 var(--space-stack-md);
     padding: 0;
+    border-block: 1px solid var(--color-border-subtle);
+  }
+  .moves {
+    list-style: none;
     display: grid;
+    /* minmax(0, …): a long Feed title ends in an ellipsis instead of hiding every Folder. */
+    grid-template-columns: minmax(0, 1fr);
+    align-content: start;
     gap: 1px;
-    max-height: 50vh;
     overflow-y: auto;
     overscroll-behavior-y: none;
   }
-  .move {
+  .placeholder {
+    overflow: hidden;
+  }
+  .ghost-row {
     display: flex;
+    align-items: center;
+    justify-content: space-between;
+    height: var(--menu-item-height);
+    padding-inline: var(--space-inset-xs);
+  }
+  .ghost-row span {
+    height: var(--space-stack-sm);
+    border-radius: var(--radius-pill);
+    background: var(--color-surface-sunken);
+  }
+  /* Feed and Folder share the row, so the Folders line up and both stay readable. */
+  .move {
+    display: grid;
+    grid-template-columns: auto minmax(0, 1fr) auto minmax(0, 1fr);
     align-items: center;
     gap: var(--space-inline-sm);
     min-height: var(--menu-item-height, 32px);
@@ -150,8 +202,8 @@
   .move:hover {
     background: var(--color-surface-hover);
   }
-  .feed {
-    flex: 1;
+  .feed,
+  .folder-name {
     min-width: 0;
     overflow: hidden;
     text-overflow: ellipsis;
@@ -161,17 +213,19 @@
     display: inline-flex;
     align-items: center;
     gap: var(--space-inline-xs);
-    color: var(--color-text-muted);
-    white-space: nowrap;
+    min-width: 0;
+    color: var(--color-text-default);
   }
   .new {
+    flex: none;
+    color: var(--color-text-muted);
     padding: 0 var(--space-inset-xs);
     border: 1px solid var(--color-border-default);
     border-radius: var(--radius-pill);
     font-size: var(--font-size-caption);
   }
   .empty {
-    margin: 0 0 var(--space-stack-md);
+    margin: 0;
     color: var(--color-text-muted);
   }
   .actions {

@@ -5,12 +5,15 @@
   let {
     open = $bindable(false),
     onOpenChange,
+    onEscapeKeydown,
     title,
     class: klass = '',
     children,
   }: {
     open?: boolean;
     onOpenChange?: (open: boolean) => void;
+    /** Escape closes the dialog unless this prevents the event's default. */
+    onEscapeKeydown?: (event: KeyboardEvent) => void;
     title: string;
     class?: string;
     children: Snippet;
@@ -40,7 +43,7 @@
         <div {...props} class="scrim"></div>
       {/snippet}
     </Dialog.Overlay>
-    <Dialog.Content {onCloseAutoFocus}>
+    <Dialog.Content {onCloseAutoFocus} {onEscapeKeydown}>
       {#snippet child({ props })}
         <div {...props} class="dialog {klass}">
           <Dialog.Title>

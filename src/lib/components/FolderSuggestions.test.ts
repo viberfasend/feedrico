@@ -4,6 +4,7 @@
 // a Folder scope, and the off-by-default gate. Assistant runs are faked; no real CLI is used.
 import { flushSync, mount, unmount } from 'svelte';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import source from './FolderSuggestions.svelte?raw';
 import type { FeedNode, Sidebar } from '../api';
 import type { AssistantAction, AssistantEvent, AssistantResult, AssistantSetup } from '../assistant';
 import type { FolderSuggestion } from '../assistant';
@@ -282,6 +283,18 @@ describe('the preview', () => {
     button('Accept all')!.click();
     flushSync();
     expect(folderSuggestions.acceptedCount).toBe(3);
+  });
+
+  // Bugs (0.7.0), only visible with a real layout, so the rules themselves are guarded: one long
+  // Feed title widened every row and pushed all Folders out of view, so moves were accepted
+  // blind; and the dialog grew from its middle with every batch.
+  it('keeps every Folder in view and the dialog at one height', () => {
+    const rules = [...source.replace(/\/\*.*?\*\//gs, '').matchAll(/^ {2}(\S[^{}]*?) \{([^}]*)\}/gm)];
+    const rule = (selector: string) =>
+      rules.filter((m) => m[1]!.split(/,\s*/).includes(selector)).map((m) => m[2]).join('\n');
+    expect(rule('.moves')).toContain('grid-template-columns: minmax(0, 1fr)');
+    expect(rule('.move')).toContain('grid-template-columns: auto minmax(0, 1fr) auto minmax(0, 1fr)');
+    expect(rule(':global(div.dialog.folder-suggestions-dialog)')).toMatch(/^\s*height: min\(var\(--dialog-list-height\)/m);
   });
 
   it('is keyboard operable: every control is a native focusable element', async () => {

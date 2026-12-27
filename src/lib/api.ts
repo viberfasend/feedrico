@@ -245,6 +245,7 @@ export type Discovery =
   | { kind: 'found'; url: string; title: string; siteUrl: string | null }
   | { kind: 'choose'; candidates: FeedCandidate[] };
 
+/** A validated Feed the Library doesn't follow yet (Suggest Feeds, #152). */
 export interface Suggestion {
   url: string;
   title: string;
@@ -322,6 +323,8 @@ export const DEFAULT_STALE_SECONDS = 6 * 30 * 24 * 60 * 60;
 export interface FeedHealth {
   id: number;
   title: string;
+  /** The feed URL: what tells two Feeds of one website apart. */
+  url: string;
   /** The Folder this Feed is in, if any. */
   folderId: number | null;
   folderName: string | null;
@@ -331,6 +334,8 @@ export interface FeedHealth {
   newestArticleDate: number | null;
   /** Number of Articles in this Feed. */
   articleCount: number;
+  /** Number of Starred Articles in this Feed: unsubscribing removes them too. */
+  starredCount: number;
   /** Whether this Feed is currently broken (has a last_error). */
   isBroken: boolean;
   /** The Feed's last error message, if any. */
@@ -341,17 +346,25 @@ export interface FeedHealth {
   favicon: string | null;
 }
 
-/** An empty Folder for the health dialog. */
+/** An empty Folder for the health dialog; `position` lets an undo put it back in place. */
 export interface EmptyFolder {
   id: number;
   name: string;
+  position: number;
 }
 
-/** A Folder that removeEmptyFolders removed, so undoRemoveEmptyFolders can restore it exactly. */
-export interface RemovedFolder {
-  id: number;
-  name: string;
-  position: number;
+/**
+ * Feeds that look like one Feed followed several times. A Feed is in at most one group, and a
+ * group has at least two Feeds, so it is redundant by exactly `feeds.length - 1`.
+ */
+export interface DuplicateGroup {
+  /**
+   * 'sameUrl': the same feed URL apart from http or https, `www.` or a trailing slash.
+   * 'sameTitleAndSite': same title and website, different feed URLs: maybe two different Feeds.
+   */
+  reason: 'sameUrl' | 'sameTitleAndSite';
+  /** Best to keep first: works, then most Articles, then oldest subscription. */
+  feeds: FeedHealth[];
 }
 
 /** Staleness check result for a Feed. */
@@ -388,15 +401,8 @@ export const api = {
   close: () => invoke<void>('library_close'),
   importOpml: (path: string) => invoke<ImportSummary>('import_opml', { path }),
   discoverFeed: (input: string) => invoke<Discovery>('discover_feed', { input }),
-  /** Suggest Feeds from a Feed's site URL (issue #152). */
-  suggestFeeds: (siteUrl: string, existingFeedUrls: string[]) =>
-    invoke<Suggestion[]>('suggest_feeds', { siteUrl, existingFeedUrls }),
-  /** Fast version that returns candidates without full validation. */
-  suggestFeedsFast: (siteUrl: string, existingFeedUrls: string[]) =>
-    invoke<FeedCandidate[]>('suggest_feeds_fast', { siteUrl, existingFeedUrls }),
-  /** Verify Assistant-suggested URLs and return only valid Feeds. */
-  verifyFeedCandidates: (candidateUrls: string[], existingFeedUrls: string[]) =>
-    invoke<Suggestion[]>('verify_feed_candidates', { candidateUrls, existingFeedUrls }),
+  /** Validated Feeds on a followed Feed's site that the Library doesn't follow yet (#152). */
+  suggestFeeds: (feedId: number) => invoke<Suggestion[]>('suggest_feeds', { feedId }),
   addFeed: (url: string, title: string, siteUrl: string | null, folderId: number | null) =>
     invoke<AddOutcome>('add_feed', { url, title, siteUrl, folderId }),
   renameFeed: (id: number, title: string) => invoke<void>('rename_feed', { id, title }),
@@ -422,12 +428,13 @@ export const api = {
   retryFeed: (id: number) => invoke<RetryOutcome>('retry_feed', { id }),
   /** Get health information for all Feeds. */
   feedHealth: () => invoke<FeedHealth[]>('feed_health'),
+  /** Find groups of Feeds that look like one Feed followed several times. */
+  duplicateFeeds: () => invoke<DuplicateGroup[]>('duplicate_feeds'),
   /** Get all empty Folders. */
   emptyFolders: () => invoke<EmptyFolder[]>('empty_folders'),
-  /** Remove all empty Folders; returns what was removed, so undoRemoveEmptyFolders can undo it. */
-  removeEmptyFolders: () => invoke<RemovedFolder[]>('remove_empty_folders'),
-  /** Undo for removeEmptyFolders: restores the removed Folders with their names and positions. */
-  undoRemoveEmptyFolders: (removed: RemovedFolder[]) => invoke<void>('restore_folders', { removed }),
+  /** Removes every empty Folder in one step; returns them for `restoreFolders` (undo). */
+  removeEmptyFolders: () => invoke<EmptyFolder[]>('remove_empty_folders'),
+  restoreFolders: (folders: EmptyFolder[]) => invoke<void>('restore_folders', { folders }),
   exportOpml: (path: string) => invoke<void>('export_opml', { path }),
   exportLibrary: (path: string) => invoke<void>('export_library', { path }),
   onExportProgress: (cb: (p: ExportProgress) => void): Promise<UnlistenFn> =>

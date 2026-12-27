@@ -2,6 +2,7 @@
 // The welcome screen is Mira's (The Newcomer) first step: create a Library in the default place
 // or anywhere else, open an existing one, or jump back via Recent Libraries. No jargon, and
 // every button is disabled while a task runs so nothing is started twice.
+import source from './Welcome.svelte?raw';
 import { flushSync, mount, unmount } from 'svelte';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import type { ListQuery, Sidebar } from '../api';
@@ -120,6 +121,14 @@ describe('Welcome screen (first run)', () => {
     (document.querySelectorAll('.recent .link')[0] as HTMLButtonElement).click();
     await settle();
     expect(mockApi.open).toHaveBeenCalledWith('/stick/Feedrico Library', false, false);
+  });
+
+  // Bug (0.7.0), only visible with a real layout, so the rules themselves are guarded: one long
+  // path widened the card past the window, and more than two Libraries could not be reached.
+  it('scrolls, and wraps long paths, so every recent Library can be reached', () => {
+    expect(source).toMatch(/\.welcome \{[^}]*overflow-y: auto;/);
+    expect(source).toMatch(/\.card \{[^}]*grid-template-columns: minmax\(0, 1fr\);/);
+    expect(source).toMatch(/\.link \{[^}]*overflow-wrap: anywhere;/);
   });
 
   it('cancelling the folder picker changes nothing', async () => {

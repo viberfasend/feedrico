@@ -4,8 +4,8 @@ name: Review
 # post ONE review-checklist comment tailored to the diff, and report test coverage.
 #
 # GitHub-hosted ubuntu-latest only, like commits.yml: these jobs are cheap and must never
-# land on the billed Blacksmith runners that ci.yml/perf.yml/release.yml use. Pull requests
-# only (plus manual dispatch): GitHub merges by rebase, so a push to main is the PR that
+# land on the billed Blacksmith runners that perf.yml/release.yml use. Pull requests
+# only (plus manual dispatch): GitHub squash merges, so a push to main is the PR that
 # just passed — re-running here would double the work without new information.
 on:
   pull_request:
@@ -74,18 +74,16 @@ jobs:
             const areaOf = (name) => (name.includes('/') ? name.split('/')[0] : '(root)');
             const areas = [...new Set(paths.map(areaOf))].sort();
 
-            // Which CI jobs this diff triggers. ci.yml ignores **/*.md, docs/**, brand/**, LICENSE.
-            const docsOnly = files.length > 0 && paths.every((p) => p.endsWith('.md') || p.startsWith('docs/') || p.startsWith('brand/') || p === 'LICENSE');
+            // Which CI jobs this diff triggers. Keep the pattern in step with ci.yml's `changes` job.
+            const docs = /\.md$|^docs\/|^brand\/|^LICENSE$/;
+            const docsOnly = files.length > 0 && files.every((f) => docs.test(f.filename) && docs.test(f.previous_filename ?? f.filename));
             const jobs = [];
-            if (any(/^src\//) || any(/^(tokens|scripts)\//) || any(/^(package\.json|package-lock\.json|vite\.config\.ts|tsconfig.*\.json|svelte\.config\.js|index\.html)$/)) {
-              jobs.push('`ci.yml` **frontend** — npm run check, test, build');
+            if (docsOnly) {
+              jobs.push('`ci.yml` **Detect changes** and **CI passed** only: a docs-only diff skips frontend, rust and build');
+            } else {
+              jobs.push('`ci.yml` **frontend** (npm run check, test, build), **rust** (fmt/clippy/test) on Linux and **build** (tauri build) on Windows, then **CI passed**. macOS and the full matrix run for the release PR');
             }
-            if (any(/^crates\//) || any(/^src-tauri\//) || any(/\.rs$/) || any(/^Cargo\.(toml|lock)$/)) {
-              jobs.push('`ci.yml` **rust** (fmt/clippy/test) and **build** (tauri build) on Linux, Windows, macOS');
-            }
-            if (any(/^\.github\//)) jobs.push('`ci.yml` (workflows are not path-ignored), this `review.yml`, `codeql.yml`');
-            jobs.push('`commits.yml` (commitlint) and this `review.yml`');
-            if (docsOnly) jobs.push('`ci.yml` is **skipped** (docs-only diff, paths-ignore)');
+            jobs.push('`commits.yml` (commitlint), `codeql.yml` and this `review.yml`');
 
             // Review checklist tailored to the diff.
             const checklist = [];

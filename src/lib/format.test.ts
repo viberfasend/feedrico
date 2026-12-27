@@ -1,5 +1,10 @@
 import { afterEach, describe, expect, it, vi } from 'vitest';
-import { fileSize, hostOf, longDate, shortDate } from './format';
+import { fileSize, formatCount, hostOf, longDate, mediumDate, mediumDateTime, shortDate } from './format';
+
+const shell = import.meta.glob(
+  ['./components/ArticleList.svelte', './components/Sidebar.svelte', './components/Reader.svelte', './components/{layouts,reader}/*.svelte'],
+  { query: '?raw', import: 'default', eager: true },
+);
 
 describe('shortDate', () => {
   const now = new Date(2026, 10, 7, 15, 0, 0);
@@ -45,6 +50,22 @@ describe('UI language', () => {
       .map(([locale]) => locale);
     expect(locales.length).toBeGreaterThan(0);
     expect(locales.every((l) => l === 'en-GB')).toBe(true);
+  });
+
+  // Bug (#108 follow-up): the list header said "10.630 Articles" on a German system, because
+  // `toLocaleString()` groups digits by the OS locale. An English reader sees a decimal there.
+  it('groups digits the English way, whatever the OS locale', () => {
+    expect(formatCount(10_630)).toBe('10,630');
+    expect(formatCount(7)).toBe('7');
+  });
+  it('writes dates in chips and tooltips in English', () => {
+    const at = Math.floor(new Date(2026, 9, 7, 9, 5).getTime() / 1000);
+    expect(mediumDate(at)).toBe('7 Oct 2026');
+    expect(mediumDateTime(at)).toMatch(/^7 Oct 2026, 0?9:05/);
+  });
+  // The shell and the reader must go through format.ts; a bare toLocale…String() follows the OS.
+  it.each(Object.entries(shell))('%s never formats with the OS locale', (_name, source) => {
+    expect(source).not.toMatch(/\.toLocale(Date|Time)?String\(/);
   });
 });
 

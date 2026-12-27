@@ -1,6 +1,7 @@
 // @vitest-environment happy-dom
 // Toasts: transient status messages in a polite live region. A message with an action (Undo,
 // Open) lives longer and runs the action before dismissing; plain messages dismiss themselves.
+import source from './Toasts.svelte?raw';
 import { flushSync, mount, unmount } from 'svelte';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import type { ListQuery, Sidebar } from '../api';
@@ -126,5 +127,12 @@ describe('Toasts', () => {
     expect(app.toasts.map((t) => t.message)).toEqual(['two']);
     expect(document.body.textContent).not.toContain('one');
     expect(document.body.textContent).toContain('two');
+  });
+
+  // Bug (0.7.0), only visible with a real layout, so the rules themselves are guarded: every toast
+  // was as wide as the longest one, and a long message got only half of the window.
+  it('gives each toast its own width and long messages room', () => {
+    expect(source).toMatch(/\.toasts \{[^}]*width: max-content;/);
+    expect(source).toMatch(/\.toasts \{[^}]*justify-items: center;/);
   });
 });

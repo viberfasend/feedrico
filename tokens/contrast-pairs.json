@@ -1,5 +1,5 @@
 {
-  "$description": "Text/background pairs the token build checks against WCAG 2.2 AA in every theme, plus non-text pairs (WCAG 1.4.11): focus ring, input borders, the unread dot and selection indicators need 3:1.",
+  "$description": "Text/background pairs the token build checks against WCAG 2.2 AA in every theme, plus non-text pairs (WCAG 1.4.11): focus ring, input borders, the unread dot and selection indicators need 3:1. The pairs with a min below 3 are not a WCAG rule: they keep hover backgrounds and separators from being the same colour as the surface they sit on (dialogs, menus, cards).",
   "pairs": [
     {
       "fg": "color.text.default",
@@ -350,6 +350,36 @@
       "fg": "color.status.danger.text",
       "bg": "color.surface.hover",
       "min": 4.5
+    },
+    {
+      "fg": "color.surface.hover",
+      "bg": "color.surface.raised",
+      "min": 1.1
+    },
+    {
+      "fg": "color.surface.hover",
+      "bg": "color.surface.overlay",
+      "min": 1.1
+    },
+    {
+      "fg": "color.border.subtle",
+      "bg": "color.surface.raised",
+      "min": 1.2
+    },
+    {
+      "fg": "color.border.subtle",
+      "bg": "color.surface.overlay",
+      "min": 1.2
+    },
+    {
+      "fg": "color.border.subtle",
+      "bg": "color.surface.base",
+      "min": 1.2
+    },
+    {
+      "fg": "color.border.subtle",
+      "bg": "color.surface.hover",
+      "min": 1.1
     }
   ]
 }

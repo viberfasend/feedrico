@@ -6,7 +6,6 @@
   import { panes } from '../pane-state.svelte';
   import { app } from '../state.svelte';
   import Dialog from '../ui/Dialog.svelte';
-  import FeedSuggestions from './FeedSuggestions.svelte';
   import Input from '../ui/Input.svelte';
   import { formatShortcut, type ShortcutId } from '../shortcuts';
   import Icon, { type IconName } from './Icon.svelte';
@@ -75,33 +74,30 @@
               label: 'Assistant: Suggest Folders for unsorted Feeds…',
               run: () => folderSuggestions.start({ kind: 'topLevel' }),
             },
+            {
+              id: 'action:suggestNewFeeds',
+              group: 'action' as const,
+              icon: 'plus' as const,
+              label: 'Assistant: Suggest new Feeds…',
+              run: () => void feedSuggestions.startAssistant(null),
+            },
           ]
         : []),
-      // Feed suggestions: same-site discovery for the selected Feed (issue #152).
+      // Suggest Feeds (#152): same-site discovery for the selected Feed.
       ...(app.selection.kind === 'feed'
         ? [
             {
               id: 'action:suggestFeeds',
               group: 'action' as const,
               icon: 'plus' as const,
-              label: 'Suggest Feeds from this Feed\'s site…',
+              label: 'Suggest Feeds from this Feed’s website…',
               run: () => {
-                const selection = app.selection;
-                if (selection.kind !== 'feed') return;
-                const feed = app.sidebar?.feeds.find((f) => f.id === selection.id) ??
-                  app.sidebar?.folders.flatMap((f) => f.feeds).find((f) => f.id === selection.id);
-                if (feed) {
-                  feedSuggestions.start({
-                    kind: 'feed',
-                    id: feed.id,
-                    title: feed.title,
-                    siteUrl: feed.siteUrl ?? '',
-                  });
-                }
+                if (app.selection.kind === 'feed') void feedSuggestions.start(app.selection.id);
               },
             },
           ]
         : []),
+      { id: 'action:libraryHealth', group: 'action', icon: 'library', label: 'Library Health…', run: () => (app.libraryHealthOpen = true) },
     ];
   }
 
@@ -192,6 +188,7 @@
     aria-activedescendant={visible[selected] ? `palette-option-${selected}` : undefined}
     onkeydown={onInputKeydown}
   />
+  <p class="sr-only" role="status">{visible.length ? '' : 'No matches'}</p>
   <div class="list" id="palette-list" role="listbox" aria-label="Commands, Folders and Feeds">
     {#each visible as entry, i (entry.id)}
       {#if i === 0 || visible[i - 1]!.group !== entry.group}
@@ -203,31 +200,33 @@
         class="option"
         class:selected={i === selected}
         role="option"
+        tabindex="-1"
         aria-selected={i === selected}
         onclick={() => run(entry)}
         onmousemove={() => (selected = i)}
       >
         <Icon name={entry.icon} size={14} />
-        <span class="option-label">{entry.label}</span>
+        <span class="option-label" title={entry.label}>{entry.label}</span>
         {#if entry.shortcut}<kbd class="option-key" aria-hidden="true">{formatShortcut(entry.shortcut)}</kbd>{/if}
       </button>
     {:else}
-      <div class="empty">No matches</div>
+      <div class="empty" aria-hidden="true">No matches</div>
     {/each}
   </div>
 </Dialog>
 
-<FeedSuggestions />
-
 <style>
-  /* Passed through to the Dialog component's element, so it must be global. */
-  :global(.palette-dialog) {
-    inset-block-start: 10vh;
+  /* Passed through to the Dialog component's element, so it must be global; div.dialog outranks
+     the centring there. Hanging from a fixed top edge, the field stays put while results change. */
+  :global(div.dialog.palette-dialog) {
+    inset-block: 10vh auto;
     margin-block: 0;
     padding-block: var(--space-inset-md);
   }
   .list {
     display: grid;
+    /* minmax(0, …): a long Feed title ends in an ellipsis instead of scrolling the list sideways. */
+    grid-template-columns: minmax(0, 1fr);
     gap: 1px;
     max-height: 50vh;
     overflow-y: auto;

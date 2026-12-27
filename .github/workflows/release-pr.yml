@@ -1,0 +1,89 @@
+name: Release PR
+
+# Started by hand on main: Actions → Release PR → Run workflow (docs/releasing.md). Opens or
+# updates the pull request that carries the next version and its CHANGELOG.md section; merging it
+# releases (release.yml).
+on:
+  workflow_dispatch:
+    inputs:
+      bump:
+        description: 'Version bump (auto: from the commits)'
+        type: choice
+        default: auto
+        options: [auto, patch, minor, major]
+
+permissions:
+  contents: read
+
+concurrency:
+  group: release-pr
+  cancel-in-progress: false
+
+jobs:
+  pr:
+    name: Open the release pull request
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    permissions:
+      contents: write # push release/next
+      pull-requests: write
+      actions: write # start CI on release/next
+    steps:
+      - name: Refuse to run anywhere but main
+        if: github.ref != 'refs/heads/main'
+        run: |
+          echo "::error::Releases are cut from main, this run is on $GITHUB_REF_NAME."
+          exit 1
+      - uses: actions/checkout@v7
+        with:
+          # The version and the changelog come from the tags and the commits since.
+          fetch-depth: 0
+      - uses: actions/setup-node@v7
+        with:
+          node-version: 24
+      - name: Set the version and write the changelog
+        id: prepare
+        env:
+          BUMP: ${{ inputs.bump }}
+        run: |
+          version="$(node scripts/release.mjs prepare "$BUMP")"
+          echo "version=$version" >> "$GITHUB_OUTPUT"
+      - name: Push release/next
+        env:
+          VERSION: ${{ steps.prepare.outputs.version }}
+        run: |
+          git config user.name 'github-actions[bot]'
+          git config user.email '41898282+github-actions[bot]@users.noreply.github.com'
+          git switch -C release/next
+          git add -u
+          git add CHANGELOG.md
+          git commit -m "chore(release): $VERSION"
+          # The branch belongs to this workflow and is replaced on each run.
+          git push --force origin release/next
+      - name: Open or update the pull request
+        env:
+          GH_TOKEN: ${{ github.token }}
+          VERSION: ${{ steps.prepare.outputs.version }}
+        run: |
+          title="chore(release): $VERSION"
+          cat > "$RUNNER_TEMP/body.md" <<BODY
+          Merging this pull request releases Feedrico $VERSION: the Release workflow builds every
+          package and, after approval in the \`release\` environment, publishes the GitHub Release
+          and the \`v$VERSION\` tag.
+
+          - You may edit the \`CHANGELOG.md\` section here, in extra commits; it becomes the release
+            notes. Squash and merge with the title \`$title\` unchanged: it starts the release.
+          - If \`main\` moved since this was opened, run Release PR again before merging.
+          - Running Release PR again replaces this branch and overwrites your edits.
+          BODY
+          number="$(gh pr list --head release/next --base main --state open --json number --jq '.[0].number // empty')"
+          if [ -n "$number" ]; then
+            gh pr edit "$number" --title "$title" --body-file "$RUNNER_TEMP/body.md"
+          else
+            gh pr create --head release/next --base main --title "$title" --body-file "$RUNNER_TEMP/body.md"
+          fi
+      # Pushes and pull requests made with GITHUB_TOKEN start no workflows; a dispatch does.
+      - name: Run CI on release/next
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: gh workflow run ci.yml --ref release/next

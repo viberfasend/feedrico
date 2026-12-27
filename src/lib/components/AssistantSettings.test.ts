@@ -238,6 +238,13 @@ describe('Assistant settings', () => {
     expect(stored?.model).toBeNull();
   });
 
+  it('has a visible Model label that belongs to the select', async () => {
+    stored = { kind: 'claudeCode', path: '/usr/bin/claude', model: 'haiku', disclosureAccepted: false, interests: '' };
+    await open();
+    const label = [...document.querySelectorAll('label')].find((l) => l.textContent?.trim() === 'Model')!;
+    expect(document.getElementById(label.htmlFor)?.tagName).toBe('SELECT');
+  });
+
   it('accepting the disclosure enables Test; Test streams the answer and shows the time', async () => {
     stored = { kind: 'claudeCode', path: '/usr/bin/claude', model: 'haiku', disclosureAccepted: false, interests: '' };
     await open();

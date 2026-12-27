@@ -14,7 +14,7 @@ const axe = axeModule as unknown as {
 };
 import { flushSync, mount, unmount } from 'svelte';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import type { ArticleDetail, ArticleRow, Layout, ListQuery, Settings, Sidebar } from '../api';
+import type { ArticleDetail, ArticleRow, DuplicateGroup, Layout, ListQuery, Settings, Sidebar } from '../api';
 
 const defaultSettings = (): Settings => ({
   appearance: { theme: 'system', density: 'comfortable' },
@@ -84,6 +84,17 @@ const mockApi = {
   setRead: vi.fn(async () => {}),
   articleIndex: vi.fn(async (_q: ListQuery, id: number) => (id <= 4 ? id - 1 : null)),
   deleteFolder: vi.fn(async () => {}),
+  feedHealth: vi.fn(async () => [
+    {
+      id: 5, title: 'Rust Blog', url: 'https://blog.rust-lang.org/feed.xml',
+      folderId: 2, folderName: 'Tech', lastSuccessAt: 1_700_000_000,
+      newestArticleDate: 1_600_000_000, articleCount: 3, starredCount: 0, isBroken: false, lastError: null,
+      siteUrl: 'https://blog.rust-lang.org', unread: 0, favicon: null,
+    },
+  ]),
+  duplicateFeeds: vi.fn(async (): Promise<DuplicateGroup[]> => []),
+  emptyFolders: vi.fn(async () => [{ id: 9, name: 'Later', position: 3 }]),
+  suggestFeeds: vi.fn(async () => [{ url: 'https://blog.rust-lang.org/inside-rust/feed.xml', title: 'Inside Rust' }]),
   openExternal: vi.fn(async () => {}),
   appVersion: vi.fn(async () => '0.1.0'),
   checkForUpdates: vi.fn(),
@@ -294,6 +305,92 @@ describe('axe over every screen state', () => {
     app.brokenFeedsOpen = false;
   });
 
+  it('has no violations with the Library Health dialog on each tab, and while confirming', async () => {
+    await mountReady('list');
+    app.libraryHealthOpen = true;
+    for (let i = 0; i < 3; i++) {
+      await settle();
+      flushSync();
+    }
+    expect(document.querySelector('.library-health-dialog')).not.toBeNull();
+    await expectNoViolations('library health, stale tab');
+    document.querySelector<HTMLButtonElement>('[aria-label="Unsubscribe from Rust Blog"]')!.click();
+    await settle();
+    flushSync();
+    await expectNoViolations('library health confirmation');
+    app.libraryHealthOpen = false;
+  });
+
+  it('has no violations with duplicate Feeds in the Library Health dialog, and while confirming', async () => {
+    const [feed] = await mockApi.feedHealth();
+    mockApi.duplicateFeeds.mockResolvedValueOnce([
+      { reason: 'sameUrl', feeds: [feed!, { ...feed!, id: 6, url: 'http://blog.rust-lang.org/feed.xml', starredCount: 1 }] },
+    ]);
+    await mountReady('list');
+    app.libraryHealthOpen = true;
+    const settled = async () => {
+      for (let i = 0; i < 3; i++) {
+        await settle();
+        flushSync();
+      }
+    };
+    await settled();
+    [...document.querySelectorAll<HTMLButtonElement>('.library-health-dialog [role="tab"]')]
+      .find((t) => t.textContent?.startsWith('Duplicate'))!
+      .click();
+    await settled();
+    expect(document.querySelectorAll('.library-health-dialog input[type="radio"]')).toHaveLength(2);
+    await expectNoViolations('library health, duplicates tab');
+    [...document.querySelectorAll<HTMLButtonElement>('.library-health-dialog button')]
+      .find((b) => b.textContent?.includes('Unsubscribe from the other'))!
+      .click();
+    await settled();
+    await expectNoViolations('library health, duplicates confirmation');
+    app.libraryHealthOpen = false;
+  });
+
+  it('has no violations with the Suggest Feeds dialog running and with results', async () => {
+    const { feedSuggestions } = await import('../feed-suggestions.svelte');
+    await mountReady('list');
+    void feedSuggestions.start(5);
+    flushSync();
+    await expectNoViolations('suggest feeds, running');
+    await settle();
+    flushSync();
+    expect(document.querySelector('.feed-suggestions-dialog')?.textContent).toContain('Inside Rust');
+    await expectNoViolations('suggest feeds, results');
+    feedSuggestions.reset();
+  });
+
+  // #152 phase 2: the Assistant run, its verified results with reasons, and a calm error.
+  it('has no violations with Assistant Feed suggestions running, done and failed', async () => {
+    const { feedSuggestions } = await import('../feed-suggestions.svelte');
+    assistantSetup = { kind: 'claudeCode', path: '/usr/bin/claude', model: 'haiku', disclosureAccepted: true };
+    await mountReady('list');
+    void feedSuggestions.startAssistant(5);
+    flushSync();
+    await expectNoViolations('assistant feed suggestions, running');
+    assistantTasks.at(-1)!.resolve({
+      text: '',
+      structured: {
+        suggestions: [{ url: 'https://lwn.net/headlines/rss', title: 'LWN.net', siteUrl: 'https://lwn.net/', reason: 'Deep Linux news.' }],
+        checked: 3,
+        dropped: 2,
+      },
+    });
+    await settle();
+    flushSync();
+    expect(document.querySelector('.feed-suggestions-dialog')?.textContent).toContain('Deep Linux news.');
+    await expectNoViolations('assistant feed suggestions, done');
+    void feedSuggestions.startAssistant(null);
+    flushSync();
+    assistantTasks.at(-1)!.reject({ kind: 'offline', message: 'x' });
+    await settle();
+    flushSync();
+    await expectNoViolations('assistant feed suggestions, failed');
+    feedSuggestions.reset();
+  });
+
   it('has no violations with the Assistant View panel open while running, done and failed', async () => {
     assistantSetup = { kind: 'claudeCode', path: '/usr/bin/claude', model: 'haiku', disclosureAccepted: true, interests: 'Rust' };
     await mountReady('list');
@@ -368,6 +465,9 @@ describe('axe over every screen state', () => {
     flushSync();
     await expectNoViolations('folder suggestions, proposals');
     folderSuggestions.reset();
+    // Ctrl+K never stacks on a dialog, so let this one leave the page first.
+    flushSync();
+    await settle();
     // The palette lists the Assistant entry only with the setup accepted.
     window.dispatchEvent(new KeyboardEvent('keydown', { key: 'k', ctrlKey: true, bubbles: true, cancelable: true }));
     await settle();

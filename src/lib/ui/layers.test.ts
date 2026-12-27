@@ -55,6 +55,11 @@ describe('Stacking layers', () => {
     }
   });
 
+  // Bug: in Dark a tooltip has the colour of the dialog under it, so it needs an edge.
+  it.each(['Tooltip.svelte', 'ActionButton.svelte'])('%s draws an edge around its tooltip', (file) => {
+    expect(rule(component(file), '.tooltip')).toContain('border: 1px solid var(--color-border-default)');
+  });
+
   it('uses the layer tokens for every z-index, so the order lives in one place', () => {
     expect(Object.keys(components).length, 'the glob found the components').toBeGreaterThan(20);
     const raw = Object.entries(components)
@@ -71,5 +76,17 @@ describe('Native controls', () => {
     expect(rule(appCss, ':root')).toMatch(/color-scheme:\s*light dark/);
     expect(rule(appCss, ":root[data-theme='light']")).toMatch(/color-scheme:\s*light;/);
     expect(rule(appCss, ":root[data-theme='dark']")).toMatch(/color-scheme:\s*dark;/);
+  });
+});
+
+describe('colours of controls', () => {
+  // Menus showed "Delete" and "Unsubscribe" in the amber of a hint; buttons use the danger colour.
+  it.each(['Menu.svelte', 'ContextMenu.svelte'])('%s shows destructive entries in the danger colour', (name) => {
+    expect(rule(component(name), '.menu-item.danger')).toContain('color: var(--color-status-danger-text)');
+  });
+
+  // Checkboxes and radios had the engine's blue. The contrast gate checks border.focus at 3:1.
+  it('native checkboxes and radios follow the theme', () => {
+    expect(rule(appCss, ':root')).toContain('accent-color: var(--color-border-focus)');
   });
 });

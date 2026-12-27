@@ -15,6 +15,8 @@ export default {
       ['core', 'shell', 'ui', 'tokens', 'library', 'feeds', 'layouts', 'spec', 'ci', 'deps', 'release', 'site'],
     ],
     'header-max-length': [2, 'always', 80],
-    'body-max-line-length': [2, 'always', 100],
+    // A squash merge turns the pull request description into the body: markdown, not wrapped.
+    'body-max-line-length': [0],
+    'footer-max-line-length': [0],
   },
 };

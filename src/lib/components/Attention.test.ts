@@ -148,7 +148,8 @@ describe('Attention screen', () => {
     const card = show('/home/me/Documents', { kind: 'notALibrary' });
     expect(card.querySelector('h1')?.textContent).toBe("This folder isn't a Feedrico Library");
     expect(words(card)).toContain('/home/me/Documents');
-    button('Back').click();
+    expect(document.querySelector('[role="alertdialog"]')!.textContent).toContain('usually called Feedrico Library');
+    button('Choose another Library').click();
     await settle();
     expect(app.phase).toBe('welcome');
   });

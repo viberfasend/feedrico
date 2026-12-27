@@ -12,6 +12,13 @@ const FULL: Intl.DateTimeFormatOptions = { dateStyle: 'full', timeStyle: 'short'
 const time = new Intl.DateTimeFormat(UI_LOCALE, { ...TIME, hourCycle: osHourCycle });
 const dayMonth = new Intl.DateTimeFormat(UI_LOCALE, { day: 'numeric', month: 'short' });
 const full = new Intl.DateTimeFormat(UI_LOCALE, { ...FULL, hourCycle: osHourCycle });
+const medium = new Intl.DateTimeFormat(UI_LOCALE, { dateStyle: 'medium' });
+const mediumTime = new Intl.DateTimeFormat(UI_LOCALE, {
+  dateStyle: 'medium',
+  timeStyle: 'short',
+  hourCycle: osHourCycle,
+});
+const count = new Intl.NumberFormat(UI_LOCALE);
 const withYear = new Intl.DateTimeFormat(UI_LOCALE, {
   day: 'numeric',
   month: 'short',
@@ -41,6 +48,21 @@ export function shortDate(unixSeconds: number, now = new Date(), hourCycle = osH
 
 export function longDate(unixSeconds: number, hourCycle = osHourCycle): string {
   return atCycle(FULL, hourCycle, full).format(new Date(unixSeconds * 1000));
+}
+
+/** A date on its own, in chips and sentences: "7 Nov 2026". */
+export function mediumDate(unixSeconds: number): string {
+  return medium.format(new Date(unixSeconds * 1000));
+}
+
+/** A date with its time, for tooltips: "7 Nov 2026, 14:05". */
+export function mediumDateTime(unixSeconds: number): string {
+  return mediumTime.format(new Date(unixSeconds * 1000));
+}
+
+/** A number for reading: "10,630". Never "10.630", which reads as a decimal in an English UI. */
+export function formatCount(n: number): string {
+  return count.format(n);
 }
 
 export function hostOf(url: string | null | undefined): string {

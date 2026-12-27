@@ -15,7 +15,7 @@ path = "src/main.rs"
 
 [dependencies]
 feedrico-core = { path = "../feedrico-core" }
-serde_json = "1.0.154"
+serde_json = "1.0.157"
 chrono = { version = "0.4", default-features = false, features = ["clock"] }
 
 [dev-dependencies]

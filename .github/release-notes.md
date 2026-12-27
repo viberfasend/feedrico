@@ -1,5 +1,5 @@
-<!-- Release notes template. scripts/release.mjs fills in the version and changes placeholders
-     and drops this comment. Edit the draft release on GitHub before publishing. -->
+<!-- Release notes template. scripts/release.mjs fills in the version and the version's CHANGELOG.md
+     section and drops this comment. -->
 
 ## Download
 

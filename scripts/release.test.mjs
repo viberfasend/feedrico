@@ -1,13 +1,20 @@
 import { describe, expect, it } from 'vitest';
 import {
+  addMissingReleases,
+  bumpFor,
+  addChangelogSection,
+  changelogSection,
   checkTag,
+  isReleaseCommit,
   parseCommit,
   releaseNotes,
+  renderChanges,
   setCargoLockVersion,
   setCargoPackageVersion,
   setJsonVersion,
   setMetainfoRelease,
   latestMetainfoVersion,
+  nextVersion,
 } from './release.mjs';
 
 const cargoToml = `[package]
@@ -87,6 +94,48 @@ describe('AppStream releases', () => {
   });
 });
 
+describe('AppStream history', () => {
+  it('adds tagged releases that are missing, newest first', () => {
+    const out = addMissingReleases(metainfo, [
+      { version: '0.1.0', date: '2026-11-13' },
+      { version: '0.2.0', date: '2026-12-01' },
+      { version: '0.3.0', date: '2026-12-05' },
+    ]);
+    expect([...out.matchAll(/<release version="([^"]*)"/g)].map((m) => m[1])).toEqual(['0.3.0', '0.2.0', '0.1.0']);
+  });
+});
+
+describe('the next version', () => {
+  const commit = (subject, body = '') => ({ subject, body });
+  const fix = commit('fix(ui): a');
+  const feat = commit('feat(feeds): b');
+  const breaking = commit('feat(library)!: c');
+
+  it('takes the highest bump the commits ask for', () => {
+    expect(nextVersion('0.6.1', [fix, commit('docs: x')])).toBe('0.6.2');
+    expect(nextVersion('0.6.1', [commit('perf(core): x')])).toBe('0.6.2');
+    expect(nextVersion('0.6.1', [fix, feat, fix])).toBe('0.7.0');
+    expect(nextVersion('1.2.3', [feat, breaking])).toBe('2.0.0');
+    expect(nextVersion('1.2.3', [commit('fix: x', 'Why.\n\nBREAKING CHANGE: y')])).toBe('2.0.0');
+  });
+
+  it('keeps breaking changes at a minor bump on 0.x', () => {
+    expect(nextVersion('0.6.1', [breaking])).toBe('0.7.0');
+  });
+
+  it('ignores the website and refuses to release nothing', () => {
+    expect(bumpFor([commit('feat(site): x'), commit('chore(deps): y')], '0.6.1')).toBeNull();
+    expect(() => nextVersion('0.6.1', [commit('docs: x')])).toThrow('Pick a bump');
+    expect(() => nextVersion('0.6.1', [], 'patch')).toThrow('nothing to release');
+  });
+
+  it('lets a person choose the bump', () => {
+    expect(nextVersion('0.6.1', [commit('chore(deps): y')], 'patch')).toBe('0.6.2');
+    expect(nextVersion('0.6.1', [fix], 'major')).toBe('1.0.0');
+    expect(() => nextVersion('0.6.1', [fix], 'huge')).toThrow();
+  });
+});
+
 describe('checking a release tag', () => {
   it('passes when every file carries the tag version', () => {
     expect(checkTag('v0.2.0', { 'package.json': '0.2.0', 'Cargo.lock feedrico': '0.2.0' })).toEqual([]);
@@ -102,7 +151,22 @@ describe('checking a release tag', () => {
   });
 });
 
+describe('the release commit', () => {
+  it('is the release subject, with or without the pull request number', () => {
+    expect(isReleaseCommit('chore(release): 0.2.0', '0.2.0')).toBe(true);
+    expect(isReleaseCommit('chore(release): 0.2.0 (#165)', '0.2.0')).toBe(true);
+    for (const subject of ['chore(release): 0.2.01', 'chore(release): 0.2.0 again', 'docs: chore(release): 0.2.0']) {
+      expect(isReleaseCommit(subject, '0.2.0')).toBe(false);
+    }
+  });
+});
+
 describe('release notes', () => {
+  it('reads the footer of a pull request description with CRLF line ends', () => {
+    const body = '## What\r\n\r\nText.\r\n\r\nBREAKING CHANGE: older apps\r\ncan\'t open it\r\n\r\nMore.';
+    expect(parseCommit({ subject: 'feat(library)!: x (#1)', body }).breaking).toBe("Older apps can't open it");
+  });
+
   it('parses Conventional Commit subjects and breaking changes', () => {
     expect(parseCommit({ subject: 'feat(ui): add the Settings dialog', body: '' })).toEqual({
       type: 'feat', scope: 'ui', breaking: null, text: 'Add the Settings dialog',
@@ -121,12 +185,12 @@ describe('release notes', () => {
   });
 
   it('leaves out changes to the website', () => {
-    const notes = releaseNotes([{ subject: 'feat(site): add the Feedrico website', body: '' }], '0.2.0', '{{changes}}');
+    const notes = renderChanges([{ subject: 'feat(site): add the Feedrico website', body: '' }]);
     expect(notes).toBe('No user-facing changes.');
   });
 
   it('groups user-facing changes and leaves out the rest', () => {
-    const notes = releaseNotes(
+    const notes = renderChanges(
       [
         { subject: 'feat(ui): add the Settings dialog', body: '' },
         { subject: 'fix(ui): link to the original when an image isn\'t cached', body: 'Closes #18' },
@@ -136,16 +200,12 @@ describe('release notes', () => {
         { subject: 'chore(release): 0.2.0', body: '' },
         { subject: 'test(ui): run axe', body: '' },
       ],
-      '0.2.0',
-      '# Feedrico {{version}}\n\n{{changes}}\n',
     );
-    expect(notes).toBe(`# Feedrico 0.2.0
-
-### Breaking changes
+    expect(notes).toBe(`### Breaking changes
 
 - Older apps can't open upgraded Libraries
 
-### New
+### Added
 
 - Add the Settings dialog
 - Add an unread index
@@ -154,17 +214,33 @@ describe('release notes', () => {
 
 - Link to the original when an image isn't cached
 
-### Faster
+### Changed
 
-- Count unread in 1 ms
-`);
+- Count unread in 1 ms`);
   });
 
-  it('drops the leading comment of the template', () => {
-    expect(releaseNotes([], '0.2.0', '<!-- about {{version}} -->\n\n# {{version}}')).toBe('# 0.2.0');
+  it('fills the template and drops its leading comment', () => {
+    expect(releaseNotes("- Keep $& as typed", '0.2.0', '<!-- about {{version}} -->\n\n# {{version}}\n{{changes}}'))
+      .toBe('# 0.2.0\n- Keep $& as typed');
   });
 
   it('says so when nothing user-facing changed', () => {
-    expect(releaseNotes([{ subject: 'ci: cache npm', body: '' }], '0.2.1', '{{changes}}')).toBe('No user-facing changes.');
+    expect(renderChanges([{ subject: 'ci: cache npm', body: '' }])).toBe('No user-facing changes.');
+  });
+});
+
+describe('CHANGELOG.md', () => {
+  const log = '# Changelog\n\n## [0.10.0] - 2026-12-01\n\n- ten\n\n## [0.2.0] - 2026-11-01\n\n- two\n';
+
+  it('reads one section', () => {
+    expect(changelogSection(log, '0.10.0')).toBe('- ten');
+    expect(changelogSection(log, '0.2.0')).toBe('- two');
+    expect(changelogSection(log, '0.3.0')).toBeUndefined();
+  });
+
+  it('puts the new version first', () => {
+    const versions = (text) => [...text.matchAll(/^## \[([^\]]+)\]/gm)].map((m) => m[1]);
+    expect(versions(addChangelogSection(log, '0.11.0', '2026-12-02', '- x'))).toEqual(['0.11.0', '0.10.0', '0.2.0']);
+    expect(versions(addChangelogSection('# Changelog\n', '0.1.0', '2026-12-02', '- x'))).toEqual(['0.1.0']);
   });
 });

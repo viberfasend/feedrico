@@ -76,6 +76,7 @@ const mockApi = {
   librarySize: vi.fn(async () => 0),
   mediaSize: vi.fn(async () => 0),
   autostartEnabled: vi.fn(async () => false),
+  appVersion: vi.fn(async () => '0.0.0'),
   setAutostart: vi.fn(async () => {}),
 };
 
@@ -123,6 +124,9 @@ beforeEach(() => {
   localStorage.clear();
   app.settingsOpen = false;
   app.addFeedOpen = false;
+  app.brokenFeedsOpen = false;
+  app.libraryHealthOpen = false;
+  app.paletteOpen = false;
   app.selectedIndex = null;
   app.article = null;
   app.readerOpen = false;
@@ -316,5 +320,147 @@ describe('mark all as read with undo (Henrik)', () => {
     await settle();
     expect(mockApi.markUnread).toHaveBeenCalledWith([1, 2, 3]);
     expect(app.rowAt(0)?.isRead).toBe(false);
+  });
+});
+
+// Bug: Enter was swallowed on every focused button, and the single-letter shortcuts, F6, Space
+// and the arrow keys kept working on the Article list behind an open dialog or menu (`A` in
+// Broken Feeds marked everything as read).
+describe('shortcuts leave controls and open dialogs alone', () => {
+  /** Dispatches a key and says whether the browser would still do its own thing with it. */
+  function native(key: string, target: EventTarget, init: KeyboardEventInit = {}): boolean {
+    const event = new KeyboardEvent('keydown', { key, bubbles: true, cancelable: true, ...init });
+    target.dispatchEvent(event);
+    flushSync();
+    return !event.defaultPrevented;
+  }
+  const addFeed = () => document.querySelector<HTMLButtonElement>('#pane-sidebar button[aria-label="Add Feed"]')!;
+
+  async function grid() {
+    await mountReady();
+    app.layouts = { default: 'cards', views: {} };
+    flushSync();
+    await app.resetList();
+    await settle();
+    flushSync();
+  }
+
+  it.each(['list', 'cards'] as const)('Enter presses a focused button in the %s Layout', async (layout) => {
+    if (layout === 'cards') await grid();
+    else await mountReady();
+    addFeed().focus();
+    expect(native('Enter', addFeed())).toBe(true);
+    expect(app.readerOpen).toBe(false);
+  });
+
+  it('Enter is left alone where it opens nothing', async () => {
+    await mountReady();
+    expect(native('Enter', window)).toBe(true);
+  });
+
+  it('Enter in a grid opens the selected Article, even with focus on another card', async () => {
+    await grid();
+    press('ArrowDown');
+    press('j');
+    expect(app.selectedIndex).toBe(1);
+    const card = document.querySelector<HTMLElement>('#pane-list [role="option"]')!;
+    card.focus();
+    expect(native('Enter', card)).toBe(false);
+    await settle();
+    expect(app.readerOpen).toBe(true);
+    expect(app.article?.id).toBe(2);
+  });
+
+  it('Enter on a focused card opens that card when none is selected', async () => {
+    await grid();
+    const cards = document.querySelectorAll<HTMLElement>('#pane-list [role="option"]');
+    expect(native('Enter', cards[2]!), 'the click is the button’s own').toBe(true);
+  });
+
+  it('ignores every shortcut behind an open dialog', async () => {
+    await mountReady();
+    app.libraryHealthOpen = true;
+    flushSync();
+    await settle();
+    const dialog = document.querySelector<HTMLElement>('[role="dialog"]')!;
+    const focused = document.activeElement;
+    for (const key of ['j', 'k', 'ArrowDown', 'ArrowRight', 'v', 's', 'm', 'o', 'b', 'r', 'a', 'A', '/', ' ', 'F6', 'Enter']) {
+      expect(native(key, dialog), key).toBe(true);
+    }
+    await settle();
+    expect(app.selectedIndex).toBeNull();
+    expect(app.layout).toBe('list');
+    expect(app.addFeedOpen).toBe(false);
+    expect(mockApi.markAllRead).not.toHaveBeenCalled();
+    expect(mockApi.refresh).not.toHaveBeenCalledWith(true);
+    expect(document.activeElement).toBe(focused);
+  });
+
+  it('ignores shortcuts while a menu is open', async () => {
+    await mountReady();
+    const menu = document.createElement('div');
+    menu.setAttribute('role', 'menu');
+    document.body.append(menu);
+    expect(native('A', menu)).toBe(true);
+    expect(native('j', menu)).toBe(true);
+    await settle();
+    expect(mockApi.markAllRead).not.toHaveBeenCalled();
+    expect(app.selectedIndex).toBeNull();
+  });
+
+  it('Escape that closes a dialog does not also close the reader behind it', async () => {
+    await grid();
+    press('ArrowDown');
+    press('Enter');
+    await settle();
+    expect(app.readerOpen).toBe(true);
+    const dialog = document.createElement('div');
+    dialog.setAttribute('role', 'dialog');
+    // Like bits-ui: the dialog is gone before the event reaches the window.
+    dialog.addEventListener('keydown', () => dialog.remove());
+    document.body.append(dialog);
+    native('Escape', dialog);
+    expect(app.readerOpen).toBe(true);
+    press('Escape');
+    expect(app.readerOpen).toBe(false);
+  });
+
+  it('keeps every shortcut in the slide-over reader, which is a dialog itself', async () => {
+    await grid();
+    press('ArrowDown');
+    press('Enter');
+    await settle();
+    const reader = document.querySelector<HTMLElement>('.slide-over')!;
+    press('j', {}, reader);
+    await settle();
+    expect(app.article?.id).toBe(2);
+    press('s', {}, reader);
+    await settle();
+    expect(mockApi.setStarred).toHaveBeenCalledWith(2, true);
+    press('Escape', {}, reader);
+    expect(app.readerOpen).toBe(false);
+  });
+
+  it('Ctrl+K and Ctrl+, do not stack on another dialog, but close their own', async () => {
+    await mountReady();
+    app.libraryHealthOpen = true;
+    flushSync();
+    await settle();
+    press('k', { ctrlKey: true });
+    expect(app.paletteOpen).toBe(false);
+    press(',', { ctrlKey: true });
+    await settle();
+    expect(app.settingsOpen).toBe(false);
+    app.libraryHealthOpen = false;
+    flushSync();
+    await settle();
+
+    press('k', { ctrlKey: true });
+    expect(app.paletteOpen).toBe(true);
+    press(',', { ctrlKey: true }); // the palette gives way to Settings
+    await settle();
+    expect([app.paletteOpen, app.settingsOpen]).toEqual([false, true]);
+    press(',', { ctrlKey: true });
+    expect(app.settingsOpen).toBe(false);
   });
 });

@@ -3,6 +3,7 @@
   // duration, view count and an "Open in browser" link. No live iframe: reading an Article
   // makes no network request (spec v1: no inline player; images only from the local cache).
   import { mediaUrl, videoWatchUrl, type ArticleDetail } from '../../api';
+  import { formatCount } from '../../format';
   import Icon from '../Icon.svelte';
   import { remoteImageCard } from './content';
 
@@ -45,7 +46,7 @@
       {#if video.duration != null || video.views != null}
         <span class="video-stats">
           {#if video.duration != null}<span>{formatDuration(video.duration)}</span>{/if}
-          {#if video.views != null}<span>{video.views.toLocaleString('en-US')} views</span>{/if}
+          {#if video.views != null}<span>{formatCount(video.views)} views</span>{/if}
         </span>
       {/if}
       <a class="video-open" href={watchUrl}>

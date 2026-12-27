@@ -9,7 +9,8 @@
     children,
   }: {
     value?: string;
-    tabs: { value: string; label: string }[];
+    /** `count` shows how much is behind the tab, quieter than its label. */
+    tabs: { value: string; label: string; count?: number }[];
     class?: string;
     /** Renders one panel; receives the tab's value. */
     children: Snippet<[string]>;
@@ -25,7 +26,9 @@
             {#each tabs as tab (tab.value)}
               <BitsTabs.Trigger value={tab.value}>
                 {#snippet child({ props: triggerProps })}
-                  <button {...triggerProps} type="button" class="tabs-trigger">{tab.label}</button>
+                  <button {...triggerProps} type="button" class="tabs-trigger">
+                    {tab.label}{#if tab.count !== undefined}{' '}<span class="tabs-count">{tab.count}</span>{/if}
+                  </button>
                 {/snippet}
               </BitsTabs.Trigger>
             {/each}
@@ -48,8 +51,11 @@
     display: grid;
     gap: var(--space-stack-sm);
   }
+  /* Equal widths: a tab never moves when a count changes or the active label turns heavier. */
   .tabs-list {
-    display: flex;
+    display: grid;
+    grid-auto-flow: column;
+    grid-auto-columns: minmax(0, 1fr);
     gap: var(--space-inline-xs);
     padding: var(--tabs-list-padding);
     border: 1px solid var(--color-border-subtle);
@@ -58,8 +64,8 @@
   }
   .tabs-trigger {
     height: var(--tabs-trigger-height);
-    padding-inline: var(--space-inset-md);
-    border: 0;
+    padding-inline: var(--space-inset-sm);
+    border: 1px solid transparent;
     border-radius: var(--radius-control);
     background: none;
     color: var(--color-text-muted);
@@ -71,11 +77,18 @@
     color: var(--color-text-default);
   }
   .tabs-trigger[data-state='active'] {
-    background: var(--color-surface-raised);
+    border-color: var(--color-border-default);
+    background: var(--color-surface-selected);
     color: var(--color-text-default);
     font-weight: var(--font-weight-medium);
   }
+  .tabs-count {
+    margin-inline-start: var(--space-inline-xs);
+    font-size: var(--font-size-caption);
+    font-weight: var(--font-weight-regular);
+    font-variant-numeric: tabular-nums;
+  }
   .tabs-content {
-    outline: none;
+    border-radius: var(--radius-control); /* the panel takes focus; its ring follows the corners */
   }
 </style>

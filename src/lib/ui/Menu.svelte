@@ -204,7 +204,7 @@
     color: var(--color-text-accent);
   }
   .menu-item.danger {
-    color: var(--color-status-warning-text);
+    color: var(--color-status-danger-text);
   }
   .menu-separator {
     margin: var(--space-inset-xs) 0;

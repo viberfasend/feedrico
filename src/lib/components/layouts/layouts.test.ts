@@ -53,6 +53,48 @@ describe('Layout components', () => {
     expect(value(css('density-compact.css'), '--article-list-row-height')).toBeGreaterThanOrEqual(Math.ceil(compact));
   });
 
+  // Bug (seen in WebKitGTK): the fixed row and card heights cut text mid-line. A compact card
+  // showed the top half of its second title line, and the List showed the tops of the excerpt's
+  // third line under its "…". The excerpt now yields to the title and shows whole lines only.
+  describe('text ends at a whole line', () => {
+    const rule = (source: string, selector: string) =>
+      new RegExp(`\\n {2}${selector.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')} \\{([^}]*)\\}`).exec(source)?.[1] ?? '';
+
+    it.each(['./ListLayout.svelte', './CardsLayout.svelte'])('%s sizes the excerpt by the lines that fit', (file) => {
+      const source = String(sources[file]);
+      expect(source).toMatch(/<div class="excerpt"[^>]*><div class="lines">/);
+      expect(rule(source, '.excerpt')).toMatch(/container:\s*excerpt \/ size/);
+      expect(rule(source, '.lines')).toMatch(/max-height:\s*round\(down, 100cqh, 1lh\)/);
+      expect(source).toMatch(/@container excerpt \(height < 2lh\) \{\s*\.lines \{[^}]*line-clamp: 1/);
+    });
+
+    it('lets the title of a card keep its lines and the excerpt take the rest', () => {
+      expect(rule(String(sources['./CardsLayout.svelte']), '.body')).toMatch(
+        /grid-template-rows:\s*auto auto minmax\(0, 1fr\)/,
+      );
+      // Compact, the tightest: border, padding, gaps, meta, two title lines and one excerpt line.
+      const base = css('base.css');
+      const px = (name: string) => value(base, name) * 16;
+      const ui = value(base, '--font-line-height-ui');
+      const needed =
+        2 + 2 * value(base, '--space-inset-md') + 2 * value(base, '--space-stack-xs') +
+        px('--font-size-caption') * ui +
+        2 * px('--font-size-body') * value(base, '--font-line-height-heading') +
+        px('--font-size-small') * ui;
+      expect(value(css('density-compact.css'), '--cards-text-height')).toBeGreaterThanOrEqual(Math.ceil(needed));
+    });
+
+    // A clamped box that the grid stretches paints the lines after its "…" in WebKit.
+    it('never stretches a clamped Magazine excerpt', () => {
+      const magazine = String(sources['./MagazineLayout.svelte']);
+      expect(rule(magazine, '.excerpt')).toMatch(/align-self:\s*start/);
+    });
+
+    it.each(['./CardsLayout.svelte', './MagazineLayout.svelte'])('%s leaves room for descenders in titles', (file) => {
+      expect(rule(String(sources[file]), '.title')).toMatch(/padding-block-end:\s*0\.15em/);
+    });
+  });
+
   it('clamps the List title to two lines instead of nowrap, and exposes it as a tooltip', () => {
     const source = String(sources['./ListLayout.svelte']);
     const title = /\.title\s*\{[^}]*\}/.exec(source)?.[0] ?? '';

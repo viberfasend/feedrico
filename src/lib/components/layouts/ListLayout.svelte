@@ -39,7 +39,7 @@
           <time>{shortDate(article.articleDate)}</time>
         </div>
         <div class="title" title={article.title}>{article.title}</div>
-        <div class="excerpt" title={article.excerpt}>{article.excerpt}</div>
+        <div class="excerpt" title={article.excerpt}><div class="lines">{article.excerpt}</div></div>
       {:else}
         <div class="skeleton"></div>
       {/if}
@@ -53,6 +53,8 @@
     padding: var(--article-list-row-padding-block) var(--article-list-row-padding-inline);
     display: grid;
     grid-template-rows: auto auto 1fr;
+    /* A one-line title stays right under its meta line; the spare height goes below it. */
+    align-content: start;
     gap: var(--space-stack-2xs);
     overflow: hidden;
     cursor: pointer;
@@ -73,10 +75,13 @@
     color: var(--color-text-muted);
     font-size: var(--font-size-caption);
   }
+  /* The dot hangs in the row's padding, so the Feed icon, title and excerpt share one left edge
+     whether the Article is Read or not. */
   .dot {
     flex: none;
     width: 6px;
     height: 6px;
+    margin-inline-start: calc(-6px - var(--space-inline-xs));
     border-radius: var(--radius-pill);
   }
   .unread .dot {
@@ -107,8 +112,7 @@
     font-variant-numeric: tabular-nums;
   }
   /* The row height is fixed (VirtualRows needs it). The title takes up to two lines; the excerpt
-     gets the remaining 1fr, clipped at a line boundary: two lines when the title is short, one
-     when it is long. */
+     gets the remaining 1fr: two lines when the title is short, one when it is long. */
   .title {
     display: -webkit-box;
     -webkit-box-orient: vertical;
@@ -123,16 +127,28 @@
     color: var(--color-text-default);
     font-weight: var(--font-weight-strong);
   }
+  /* The excerpt is a size container for its text, so the text knows how many lines fit. */
   .excerpt {
+    container: excerpt / size;
+    min-height: 0;
+    color: var(--color-text-muted);
+    font-size: var(--font-size-small);
+  }
+  .lines {
     display: -webkit-box;
     -webkit-box-orient: vertical;
     -webkit-line-clamp: 2;
     line-clamp: 2;
-    min-height: 0;
+    /* Whole lines only: never the tops of the next one. */
+    max-height: round(down, 100cqh, 1lh);
     overflow: hidden;
     overflow-wrap: anywhere;
-    color: var(--color-text-muted);
-    font-size: var(--font-size-small);
+  }
+  @container excerpt (height < 2lh) {
+    .lines {
+      -webkit-line-clamp: 1;
+      line-clamp: 1;
+    }
   }
   :global([data-density='compact']) .excerpt {
     display: none;

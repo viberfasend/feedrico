@@ -2,8 +2,12 @@ name: Commits
 
 # Separate from CI so it also runs for docs-only changes. Runs on GitHub-hosted runners: it's
 # cheap and doesn't need Blacksmith.
+# Pull requests are squash merged: the PR title becomes the commit on main and drives the version
+# and the changelog, so it is linted too. Not a required check: the release PR, opened with
+# GITHUB_TOKEN, starts no workflows.
 on:
   pull_request:
+    types: [opened, synchronize, reopened, edited]
   push:
     branches: [main]
 
@@ -26,3 +30,21 @@ jobs:
       - name: Lint pushed commits
         if: github.event_name == 'push' && github.event.before != '0000000000000000000000000000000000000000'
         run: npx commitlint --from ${{ github.event.before }} --to ${{ github.event.after }} --verbose
+
+  title:
+    name: Pull request title
+    if: github.event_name == 'pull_request'
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-node@v7
+        with:
+          node-version: 24
+          cache: npm
+      - run: npm ci --ignore-scripts
+      # With the ` (#123)` that GitHub appends, so the header limit holds on main too.
+      - name: Lint the title as it will land on main
+        env:
+          TITLE: ${{ github.event.pull_request.title }}
+          NUMBER: ${{ github.event.pull_request.number }}
+        run: printf '%s (#%s)\n' "$TITLE" "$NUMBER" | npx commitlint --verbose

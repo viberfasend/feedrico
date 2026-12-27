@@ -7,6 +7,7 @@
     type = 'button',
     disabled = false,
     class: klass = '',
+    ariaLabel,
     onclick,
     children,
   }: {
@@ -14,13 +15,15 @@
     type?: 'button' | 'submit' | 'reset';
     disabled?: boolean;
     class?: string;
+    /** A fuller accessible name when the visible text needs context ("Follow" → "Follow Posts"). */
+    ariaLabel?: string;
     onclick?: (event: MouseEvent) => void;
     children: Snippet;
   } = $props();
 </script>
 
 <!-- bits' Button.Root renders the element itself, so the classes are styled globally. -->
-<BitsButton.Root {type} {disabled} {onclick} class="btn variant-{variant} {klass}">
+<BitsButton.Root {type} {disabled} {onclick} aria-label={ariaLabel} class="btn variant-{variant} {klass}">
   {@render children()}
 </BitsButton.Root>
 

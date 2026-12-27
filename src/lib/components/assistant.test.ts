@@ -130,6 +130,17 @@ describe('visibility', () => {
     expect(q('button[aria-label="More Article actions"]')!.getAttribute('aria-expanded')).toBe('true');
   });
 
+  it('ignores the shortcuts behind an open dialog', async () => {
+    await render();
+    const dialog = document.createElement('div');
+    dialog.setAttribute('role', 'dialog');
+    document.body.append(dialog);
+    press('i');
+    expect(assist.menuOpen).toBe(false);
+    press('u');
+    expect(tasks).toHaveLength(0);
+  });
+
   it('ignores the shortcut while typing', async () => {
     await render();
     const input = document.createElement('input');

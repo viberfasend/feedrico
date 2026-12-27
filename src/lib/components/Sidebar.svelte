@@ -4,11 +4,13 @@
   import type { FeedNode, FolderNode } from '../api';
   import { assist } from '../assistant-state.svelte';
   import { folderSuggestions } from '../folder-suggestions.svelte';
+  import { formatCount, mediumDateTime } from '../format';
   import { formatShortcut } from '../shortcuts';
   import { app, type Selection } from '../state.svelte';
   import ActionButton from '../ui/ActionButton.svelte';
   import Button from '../ui/Button.svelte';
   import ContextMenu, { type MenuItem } from '../ui/ContextMenu.svelte';
+  import { feedSuggestions } from '../feed-suggestions.svelte';
   import Dialog from '../ui/Dialog.svelte';
   import Menu from '../ui/Menu.svelte';
   import FeedIcon from './FeedIcon.svelte';
@@ -58,6 +60,11 @@
       for (const folder of app.sidebar?.folders ?? []) {
         items.push({ label: folder.name, onclick: () => void moveTo(target.feed.id, folder.id) });
       }
+      items.push({
+        label: 'Suggest Feeds…',
+        separatorBefore: true,
+        onclick: () => void feedSuggestions.start(target.feed.id),
+      });
       items.push({ label: 'Unsubscribe…', danger: true, separatorBefore: true, onclick: () => (confirm = target) });
     } else {
       // Sort this Folder's Feeds with the Assistant, when one is set up.
@@ -135,6 +142,10 @@
             label: 'Suggest Folders…',
             onclick: () => folderSuggestions.start({ kind: 'topLevel' }),
           },
+          {
+            label: 'Suggest new Feeds…',
+            onclick: () => void feedSuggestions.startAssistant(null),
+          },
         ]
       : []),
     ...themeItems.map((t, i) => ({
@@ -159,7 +170,7 @@
   }
 
   const brokenTitle = (f: FeedNode) =>
-    `${f.lastError} · ${f.lastSuccessAt ? `last worked ${new Date(f.lastSuccessAt * 1000).toLocaleString()}` : 'has never worked'}`;
+    `${f.lastError} · ${f.lastSuccessAt ? `last worked ${mediumDateTime(f.lastSuccessAt)}` : 'has never worked'}`;
 </script>
 
 {#snippet feedRow(feed: FeedNode, nested: boolean)}
@@ -198,8 +209,8 @@
         {/if}
         {#if feed.unread}
           <span class="count">
-            <span class="sr-only">{app.hideCounts ? 'has unread Articles' : `${feed.unread} unread`}</span>
-            <span aria-hidden="true">{feed.unread}</span>
+            <span class="sr-only">{app.hideCounts ? 'has unread Articles' : `${formatCount(feed.unread)} unread`}</span>
+            <span aria-hidden="true">{formatCount(feed.unread)}</span>
           </span>
         {/if}
       </button>
@@ -246,8 +257,8 @@
             <span class="title" title={item.label}>{item.label}</span>
             {#if item.count() && !(app.hideCounts && item.selection.kind === 'starred')}
               <span class="count">
-                <span class="sr-only">{app.hideCounts ? 'has unread Articles' : `${item.count()} ${item.selection.kind === 'starred' ? 'starred' : 'unread'}`}</span>
-                <span aria-hidden="true">{item.count()}</span>
+                <span class="sr-only">{app.hideCounts ? 'has unread Articles' : `${formatCount(item.count())} ${item.selection.kind === 'starred' ? 'starred' : 'unread'}`}</span>
+                <span aria-hidden="true">{formatCount(item.count())}</span>
               </span>
             {/if}
           </button>
@@ -264,7 +275,7 @@
         ondrop={(e) => drop(e, null)}
       >
         {#each app.sidebar.folders as folder (folder.id)}
-          <li>
+          <li class="folder-group">
             <div class="folder-row">
               <button
                 class="disclosure"
@@ -294,8 +305,8 @@
                   {/if}
                   {#if folder.unread}
                     <span class="count">
-                      <span class="sr-only">{app.hideCounts ? 'has unread Articles' : `${folder.unread} unread`}</span>
-                      <span aria-hidden="true">{folder.unread}</span>
+                      <span class="sr-only">{app.hideCounts ? 'has unread Articles' : `${formatCount(folder.unread)} unread`}</span>
+                      <span aria-hidden="true">{formatCount(folder.unread)}</span>
                     </span>
                   {/if}
                 </button>
@@ -429,7 +440,6 @@
     padding: 0 var(--space-inset-sm) var(--space-inset-sm);
   }
   .goto-row {
-    border: 1px solid var(--color-border-default);
     color: var(--color-text-muted);
   }
   .key {
@@ -467,6 +477,10 @@
   .group + .group {
     margin-block-start: var(--space-stack-lg);
   }
+  /* Where the Folders end and the top-level Feeds begin. */
+  .folder-group + li:not(.folder-group) {
+    margin-block-start: var(--space-stack-sm);
+  }
   .row {
     display: flex;
     align-items: center;
@@ -496,14 +510,17 @@
     color: var(--color-text-default);
     font-weight: var(--font-weight-medium);
   }
+  /* Two columns, icons and names: a Folder's chevron stands in the icon column and its name in the
+     name column, like a Smart View. Its Feeds' icons start under that name. */
   .row.nested {
-    padding-inline-start: calc(var(--sidebar-row-padding-inline) + var(--space-inset-lg) + var(--space-inline-xs));
+    padding-inline-start: calc(var(--sidebar-row-padding-inline) + var(--feed-icon-size) + var(--space-inline-sm));
   }
   .row.folder {
     /* Fill what the disclosure button leaves; `.row`'s 100% would overflow the sidebar by its width. */
     flex: 1;
     min-width: 0;
     width: auto;
+    padding-inline-start: var(--space-inline-sm);
     font-weight: var(--font-weight-medium);
   }
   .row.folder.empty {
@@ -519,6 +536,8 @@
   }
   .count {
     font-size: var(--font-size-caption);
+    /* Quiet in every row, also where the name is medium (Folders, the current View). */
+    font-weight: var(--font-weight-regular);
     font-variant-numeric: tabular-nums;
     color: var(--color-text-muted);
   }
@@ -562,9 +581,11 @@
     display: inline-flex;
     align-items: center;
     justify-content: center;
-    width: var(--sidebar-row-height);
+    flex: none;
+    width: calc(var(--sidebar-row-padding-inline) + var(--feed-icon-size));
     height: var(--sidebar-row-height);
     padding: 0;
+    padding-inline-start: var(--sidebar-row-padding-inline);
     border: 0;
     background: none;
     color: var(--color-text-muted);
