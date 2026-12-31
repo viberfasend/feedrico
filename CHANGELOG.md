@@ -3,6 +3,12 @@
 All notable changes to Feedrico are listed here. The format follows
 [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
+## [0.9.0] - 2026-12-31
+
+### Added
+
+- Add bulk actions and move-to affordance to Library Health (#200)
+
 ## [0.8.0] - 2026-12-23
 
 ### Added
