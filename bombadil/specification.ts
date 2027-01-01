@@ -53,9 +53,10 @@ export {
 const ui = extract((state) => {
   const d = state.document;
   // The slide-over reader carries role="dialog" too, but it is a reading surface, not a modal
-  // (src/lib/overlays.ts excludes it the same way).
+  // (src/lib/overlays.ts excludes it the same way). The command palette is a command input
+  // overlay, not a modal dialog — it can coexist with a dialog when a result opens one.
   const modalDialogs = Array.from(
-    d.querySelectorAll('[role="dialog"]:not(.slide-over), [role="alertdialog"]'),
+    d.querySelectorAll('[role="dialog"]:not(.slide-over):not(.palette-dialog), [role="alertdialog"]'),
   );
   const rows = Array.from(d.querySelectorAll("#pane-list [role='option']"));
   const toasts = Array.from(d.querySelectorAll(".toast"));
