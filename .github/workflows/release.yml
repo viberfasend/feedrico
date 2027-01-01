@@ -129,9 +129,38 @@ jobs:
           path: upload/*
           if-no-files-found: error
 
+  sbom:
+    name: SBOM
+    needs: plan
+    if: needs.plan.outputs.release == 'true'
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-node@v7
+        with:
+          node-version: 24
+      # Syft reads Cargo.lock and package-lock.json directly — no build needed.
+      - name: Generate SBOM
+        run: bash tools/generate-sbom.sh
+      # Validates against the CycloneDX 1.5 schema before anything consumes it.
+      - name: Validate SBOM
+        run: |
+          curl -sSfL https://github.com/CycloneDX/cyclonedx-cli/releases/latest/download/cyclonedx-linux-x64 -o /tmp/cyclonedx
+          chmod +x /tmp/cyclonedx
+          /tmp/cyclonedx validate --input-file sbom.json --input-format json
+      # Fails the release on high+critical vulnerabilities in shipped dependencies.
+      - name: Scan for vulnerabilities
+        run: bash tools/check-sbom.sh sbom.json high
+      - uses: actions/upload-artifact@v7
+        with:
+          name: sbom
+          path: sbom.json
+          if-no-files-found: error
+
   release:
     name: Publish the GitHub Release
-    needs: [plan, build]
+    needs: [plan, build, sbom]
     runs-on: ubuntu-latest
     timeout-minutes: 15
     # Limited to main and waits for the owner's approval (repository settings).
@@ -154,6 +183,10 @@ jobs:
         with:
           pattern: package-*
           merge-multiple: true
+          path: packages
+      - uses: actions/download-artifact@v8
+        with:
+          name: sbom
           path: packages
       - name: All five packages are there
         run: |
