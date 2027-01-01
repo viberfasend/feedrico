@@ -15,12 +15,14 @@
     "check": "npm run tokens && svelte-check --tsconfig ./tsconfig.json --fail-on-warnings",
     "test": "npm run tokens && vitest run",
     "test:coverage": "npm run tokens && vitest run --coverage",
+    "test:bombadil": "npm run build && node bombadil/run.mjs",
     "tauri": "tauri",
     "perf": "node scripts/perf.mjs",
     "prepare": "git config core.hooksPath .githooks || true",
     "commitlint": "commitlint"
   },
   "devDependencies": {
+    "@antithesishq/bombadil": "^0.9.0",
     "@commitlint/cli": "^21.2.4",
     "@commitlint/config-conventional": "^21.2.4",
     "@sveltejs/vite-plugin-svelte": "^7.3.1",

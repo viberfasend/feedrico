@@ -1,0 +1,47 @@
+name: Bombadil
+
+# Property-based UI tests (https://antithesishq.github.io/bombadil/). Bombadil explores the built
+# frontend with random actions and checks the invariants in bombadil/specification.ts against
+# every state it passes through, instead of replaying one fixed script.
+#
+# Feedrico is a Tauri shell, so a plain browser has no `window.__TAURI_INTERNALS__` to talk to and
+# the app would not get past its loading phase. bombadil/server.mjs therefore serves the
+# production build with bombadil/mock-tauri.js — an in-memory Library behind the same IPC bridge
+# the Rust core implements — injected into index.html ahead of the app module. The app source,
+# index.html and vite.config.ts are untouched; the mock only ever reaches a browser through that
+# server, so the Tauri build and `vite preview` stay clean. Run it locally with
+# `npm run test:bombadil`.
+#
+# Pull requests only, like ci.yml: a push to main is the squash-merged pull request that just
+# passed, so re-running tests on it would test the same code twice (docs/testing.md). Runs on a
+# free GitHub-hosted runner. Bombadil drives the runner's preinstalled Chrome headless;
+# `--no-sandbox` because GitHub-hosted Ubuntu runners restrict the namespaces Chromium needs.
+on:
+  pull_request:
+    types: [opened, synchronize, reopened]
+
+concurrency:
+  group: bombadil-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  bombadil:
+    name: Property-based UI tests
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-node@v7
+        with:
+          node-version: 24
+          cache: npm
+      - run: npm ci
+      - run: npm run build
+      - name: Run Bombadil against the built app
+        run: node bombadil/run.mjs --time-limit 120s --no-sandbox --output-path bombadil-trace/trace.bin
+      - name: Upload the trace on failure
+        if: failure()
+        uses: actions/upload-artifact@v7
+        with:
+          name: bombadil-trace
+          path: bombadil-trace/
