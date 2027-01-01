@@ -10,9 +10,9 @@
 // `dist/` must exist first (`npm run build`); the `test:bombadil` script chains that.
 
 import { spawn } from 'node:child_process';
-import { existsSync } from 'node:fs';
+import { existsSync, mkdirSync } from 'node:fs';
 import { fileURLToPath } from 'node:url';
-import { join } from 'node:path';
+import { dirname, join } from 'node:path';
 import { start } from './server.mjs';
 
 const root = fileURLToPath(new URL('../', import.meta.url));
@@ -57,7 +57,11 @@ const bombadilArgs = [
   '--exit-on-violation',
 ];
 if (noSandbox) bombadilArgs.push('--no-sandbox');
-if (outputPath) bombadilArgs.push('--output-path', outputPath, '--output-path-overwrite');
+if (outputPath) {
+  // Bombadil does not create the output directory itself.
+  mkdirSync(dirname(outputPath), { recursive: true });
+  bombadilArgs.push('--output-path', outputPath, '--output-path-overwrite');
+}
 
 const child = spawn('npx', bombadilArgs, { cwd: root, stdio: 'inherit' });
 
